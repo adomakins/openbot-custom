@@ -323,6 +323,7 @@ export const navItems: ReadonlyArray<SettingsNavItem> = [
     icon: MousePointer2,
     group: "settings.sections.group.thisComputer",
     rows: [
+      { titleKey: "computerUse.sharedChrome.title", descriptionKey: "computerUse.sharedChrome.description" },
       { titleKey: "composer.desktopTab.title", descriptionKey: "composer.desktopTab.setup" },
       { titleKey: "computerUse.permissions.title", descriptionKey: "computerUse.permissions.description" },
       {

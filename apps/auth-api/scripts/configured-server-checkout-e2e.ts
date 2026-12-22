@@ -224,8 +224,9 @@ db.prepare("UPDATE operator_hosts SET assign_token_hash = ? WHERE host_id = 'lea
   await Effect.runPromise(sha256(token)),
 );
 const execute = (sql: string) => ({ results: db.prepare(sql).all() });
-assert.equal(pendingDeliveries(execute).length, 0);
-assert.throws(() => assignDelivery(execute, serverId, "4", true));
+const stores = { hosts: execute, main: execute };
+assert.equal(pendingDeliveries(stores).length, 0);
+assert.throws(() => assignDelivery(stores, serverId, "4", true));
 const host = () =>
   db.prepare("SELECT operator_host FROM hosted_servers WHERE server_id=?").get(serverId)?.operator_host;
 async function webhook(id: string, type: string, object: Record<string, string>) {
@@ -243,7 +244,7 @@ const beforePayment = db
   .get(serverId);
 assert.equal(beforePayment?.start_requested_at, null);
 assert.equal(beforePayment?.checkout_session_id, "cs_3");
-assert.equal(pendingDeliveries(execute).length, 0);
+assert.equal(pendingDeliveries(stores).length, 0);
 paid = true;
 const session = { id: "cs_3", mode: "subscription", subscription: "sub_1", payment_status: "paid" };
 await webhook("evt_checkout", "checkout.session.completed", session);
@@ -264,7 +265,7 @@ for (const value of [
   serverId,
 ])
   assert(alert.content.includes(value), value);
-assert.equal(pendingDeliveries(execute)[0]?.server_id, serverId);
+assert.equal(pendingDeliveries(stores)[0]?.server_id, serverId);
 const done = await Effect.runPromise(hosting.checkout(owner, serverId, returnTo));
 assert.equal(done.checkoutUrl, null);
 assert.equal(done.server.state, "starting");
@@ -278,21 +279,21 @@ assert.equal(host(), null);
 assert.equal(alerts.length, 1);
 const scheduleDeletion = db.prepare("UPDATE hosted_servers SET deletion_scheduled_at = ? WHERE server_id = ?");
 scheduleDeletion.run(Date.now() - 10_000, serverId);
-assert.equal(pendingDeliveries(execute).length, 0);
+assert.equal(pendingDeliveries(stores).length, 0);
 scheduleDeletion.run(Date.now() + 86_400_000, serverId);
-assert.equal(pendingDeliveries(execute)[0]?.server_id, serverId);
-for (const id of ["1", "2", "3", "contabo:5"]) assert.throws(() => assignDelivery(execute, serverId, id, true));
-assert.equal(assignDelivery(execute, serverId, "5", false), order.configuration);
-assert.equal(pendingDeliveries(execute)[0]?.delivery_host, null);
-assert.equal(assignDelivery(execute, serverId, "4", true), order.configuration);
-assert.throws(() => assignDelivery(execute, serverId, "5", true));
+assert.equal(pendingDeliveries(stores)[0]?.server_id, serverId);
+for (const id of ["1", "2", "3", "contabo:5"]) assert.throws(() => assignDelivery(stores, serverId, id, true));
+assert.equal(assignDelivery(stores, serverId, "5", false), order.configuration);
+assert.equal(pendingDeliveries(stores)[0]?.delivery_host, null);
+assert.equal(assignDelivery(stores, serverId, "4", true), order.configuration);
+assert.throws(() => assignDelivery(stores, serverId, "5", true));
 db.prepare("UPDATE operator_hosts SET seen_at = NULL WHERE host_id = 'leaseweb:4'").run();
-assert.equal(assignDelivery(execute, serverId, "5", true), order.configuration);
+assert.equal(assignDelivery(stores, serverId, "5", true), order.configuration);
 db.prepare("UPDATE operator_hosts SET seen_at = ? WHERE host_id = 'leaseweb:4'").run(Date.now());
-assert.throws(() => assignDelivery(execute, serverId, "4", true));
+assert.throws(() => assignDelivery(stores, serverId, "4", true));
 await Effect.runPromise(hosting.tick(Date.now() + 180_000));
 assert.equal(host(), "leaseweb:5");
-assert.equal(pendingDeliveries(execute).length, 0);
+assert.equal(pendingDeliveries(stores).length, 0);
 assert.equal(alerts.length, 1);
 scheduleDeletion.run(null, serverId);
 const assigned = await Effect.runPromise(hosting.checkout(owner, serverId, returnTo));

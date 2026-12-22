@@ -16,6 +16,7 @@ import {
   BROWSER_SCRIPT_MAX_STEPS,
   type BrowserToolArguments,
   parseBrowserToolCall,
+  parseChromeToolCall,
 } from "../browser-tools";
 import { boundedScriptValue } from "../model-text-limit";
 import { type DynamicToolResult, isRecord } from "../protocol";
@@ -39,6 +40,7 @@ export interface ClientBrowser {
     chrome: string,
     agent: { id: string; name: string },
     command: ClientBrowserCommand,
+    desktopSession?: symbol,
   ): Effect.Effect<ClientBrowserResult, ClientBrowserFailed>;
 }
 
@@ -77,7 +79,7 @@ const UNSUPPORTED = `On a Chrome tab, use only ${TOOLS}.`;
 const PERSON_TYPES_SECRETS =
   "On a Chrome tab, the person types passwords and other secrets. Ask the person to type it in that tab, then go on.";
 const NOT_SHARED =
-  "No Chrome tabs are shared in this turn. Use the OpenBot browser: call open without browser. Do not ask the person to install or set up anything for Chrome.";
+  "No Chrome tabs are shared in this turn. If the person requested Chrome or an existing tab, stop and tell them. Otherwise use the private OpenBot browser.";
 
 function onlyRequester(requesters: readonly string[]): readonly string[] {
   return requesters.length === 1 ? requesters : [];
@@ -118,7 +120,7 @@ function clientCommand(tool: string, args: unknown, tabId: string): ClientBrowse
   if (tool === "submit_secret" || tool === "request_takeover") return PERSON_TYPES_SECRETS;
   let call: ReturnType<typeof parseBrowserToolCall>;
   try {
-    call = parseBrowserToolCall(tool, args);
+    call = parseChromeToolCall(tool, args);
   } catch (error) {
     return error instanceof Error ? error.message : UNSUPPORTED;
   }

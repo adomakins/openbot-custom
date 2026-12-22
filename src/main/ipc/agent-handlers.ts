@@ -375,7 +375,7 @@ import {
 } from "./agent-inputs";
 import type { IpcGroupHandlers } from "./define-ipc-group";
 import { readRemoteAgentStatus } from "./remote-agent-status";
-import { scopedHandler, scopedQueryHandler } from "./scoped-handler";
+import { desktopChatHandler, scopedHandler, scopedQueryHandler } from "./scoped-handler";
 
 const USAGE_LIMIT_MOVE_FIELDS: ReadonlySet<string> = new Set([
   "agentId",
@@ -424,6 +424,7 @@ function logRejectedModels<T>(models: T, source: "local" | "remote"): T {
 }
 
 export interface AgentIpcDependencies {
+  mainRendererIds: () => ReadonlySet<number>;
   service: AgentService;
   sidebarLayout: SidebarLayoutStore;
   libraryFolders: Pick<LibraryFoldersService, "removeAgent">;
@@ -443,6 +444,7 @@ export interface AgentIpcDependencies {
 }
 
 export function agentIpcHandlers({
+  mainRendererIds,
   service,
   sidebarLayout,
   libraryFolders,
@@ -460,6 +462,10 @@ export function agentIpcHandlers({
   creditAsks,
   recapTimeZone,
 }: AgentIpcDependencies): Pick<IpcGroupHandlers, "agent"> {
+  const chatSender = (agentId: string, main: boolean) => {
+    const sender = host.conversationSender();
+    return main && service.desktopChrome ? service.desktopChrome.sender(sender, agentId) : sender;
+  };
   const remoteTaskRequest = <T>(serverId: string, path: string, decoder: ResponseDecoder<T>, body: RemoteTaskBody) => {
     if (!remoteServers.supportsCapability(serverId, AGENT_TASKS_CAPABILITY)) taskRemoteUnsupported();
     if (body.runtime !== undefined && !remoteServers.supportsCapability(serverId, AGENT_THREAD_RUNTIME_CAPABILITY))
@@ -1583,8 +1589,8 @@ export function agentIpcHandlers({
           );
         },
       }),
-      sendMessage: scopedHandler(parseSendMessage, {
-        local: (input) => runCauseEffect(service.sendMessage(input, host.conversationSender())),
+      sendMessage: desktopChatHandler(parseSendMessage, mainRendererIds, {
+        local: (input, main) => runCauseEffect(service.sendMessage(input, chatSender(input.agentId, main))),
         remote: (input, serverId) => {
           if (remoteServers.supportsCapability(serverId, "agent-meet-v1") && meetCommand(input)) {
             if (input.taskId) throw new Error(sourceText("status.agent.meetUnavailable"));
@@ -1865,8 +1871,8 @@ export function agentIpcHandlers({
           );
         },
       }),
-      startTask: scopedHandler(parseStartAgentTask, {
-        local: (input) => runCauseEffect(service.startTask(input, host.conversationSender())),
+      startTask: desktopChatHandler(parseStartAgentTask, mainRendererIds, {
+        local: (input, main) => runCauseEffect(service.startTask(input, chatSender(input.agentId, main))),
         remote: (input, serverId) => {
           const files = input.attachmentDraftIds?.length ? { attachmentDraftIds: input.attachmentDraftIds } : null;
           return remoteTaskRequest(

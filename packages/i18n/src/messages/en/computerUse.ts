@@ -19,6 +19,16 @@ export const messages = defineMessages("computerUse", {
   "computerUse.unavailable.title": "Computer Use isn’t available yet",
   "computerUse.permissions.title": "System permissions",
   "computerUse.permissions.description": "Permissions are managed by macOS.",
+  "computerUse.sharedChrome.title": "Shared Chrome tabs in desktop chat",
+  "computerUse.sharedChrome.description":
+    "Selected agents can see titles and URLs for up to 50 tabs and control signed-in pages from your main chat and threads. Page data goes to the model. Access stays on until you turn it off. The browser profile switch is separate.",
+  "computerUse.sharedChrome.ready":
+    "Chrome connected. Ask in chat to use an open tab. Chrome still asks for site approvals.",
+  "computerUse.sharedChrome.offline":
+    "In the OpenBot Chrome extension, sign in to this server as its owner and turn on Share browser tabs. No pairing code is needed.",
+  "computerUse.sharedChrome.multiple": "More than one Chrome session is sharing. Leave sharing on in just one session.",
+  "computerUse.sharedChrome.owner": "Sign in as the local server owner to choose agents.",
+  "computerUse.sharedChrome.private": "Access is blocked while others can view this agent’s chats.",
   "computerUse.browserProfileAccess.title": "Use signed-in browser profiles",
   "computerUse.browserProfileAccess.description":
     "All agents with Computer Use on this computer can use remote debugging to access your accounts in Chrome and other supported browsers. Changing this setting restarts Computer Use.",

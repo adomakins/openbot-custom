@@ -141,7 +141,7 @@ const ARCHIVE_KEPT_MS = 14 * DAY_MS;
 const POOL_UNPAID_ARCHIVE_AFTER_MS = 3 * DAY_MS;
 const CHANGED_DURING_ARCHIVE = "changed";
 const ENDED_SERVER_DATA_KEPT_MS = 14 * DAY_MS;
-const OPEN_STATUSES_SQL = "('active', 'trialing', 'past_due', 'unpaid', 'paused')";
+const OPEN_STATUSES: ReadonlySet<string> = new Set(["active", "trialing", "past_due", "unpaid", "paused"]);
 const ENDED_SUBSCRIPTION_STATUSES = new Set(["canceled", "incomplete_expired"]);
 const SUBSCRIPTION_PATTERN = /^sub_[A-Za-z0-9]{1,250}$/u;
 const OBJECT_KEY_PATTERN = /^[a-z]{2}\/[A-Za-z0-9:_-]{1,128}\/\d{13}\.tar(?:\.zst)?\.age$/u;
@@ -164,19 +164,23 @@ const wranglerErrorSchema = z.object({
 });
 
 type D1Target = "production" | "test" | "local";
+type D1Store = "main" | "hosts";
 
-const D1_TARGET_ARGS: Record<D1Target, string[]> = {
-  production: ["openbot-auth", "--remote"],
-  test: ["openbot-auth-test", "--env", "test", "--remote"],
-  local: ["openbot-auth", "--local"],
+const D1_TARGET_ARGS: Record<D1Target, Record<D1Store, string[]>> = {
+  production: { main: ["openbot-auth", "--remote"], hosts: ["openbot-hosts", "--remote"] },
+  test: {
+    main: ["openbot-auth-test", "--env", "test", "--remote"],
+    hosts: ["openbot-hosts-test", "--env", "test", "--remote"],
+  },
+  local: { main: ["openbot-auth", "--local"], hosts: ["openbot-hosts", "--local"] },
 };
 
-function d1Statement(sql: string, database: D1Target) {
+function d1Statement(sql: string, database: D1Target, store: D1Store = "main") {
   let output: string;
   try {
     output = execFileSync(
       "bunx",
-      ["wrangler", "d1", "execute", ...D1_TARGET_ARGS[database], "--json", `--command=${sql}`],
+      ["wrangler", "d1", "execute", ...D1_TARGET_ARGS[database][store], "--json", `--command=${sql}`],
       { cwd: AUTH_API, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
     );
   } catch (error) {
@@ -191,6 +195,130 @@ function d1Statement(sql: string, database: D1Target) {
   return first;
 }
 
+const HOST_D1_MOVES = "The host tables move between the D1 databases now. Run the command again in a few minutes.";
+
+function missingTable(error: unknown, table: string): boolean {
+  return error instanceof Error && error.message.includes(`no such table: ${table}`);
+}
+
+function mainHostTablesOpen(database: D1Target): boolean {
+  try {
+    const [capture] = z
+      .array(z.object({ closed: z.number() }))
+      .parse(d1Statement("SELECT closed FROM host_d1_capture WHERE id = 1", database, "main").results);
+    return capture?.closed !== 1;
+  } catch (error) {
+    if (missingTable(error, "host_d1_capture")) return true;
+    throw error;
+  }
+}
+
+function hostTablesStore(database: D1Target): D1Store {
+  let state: { truth: string; closed: number } | undefined;
+  try {
+    [state] = z
+      .array(z.object({ truth: z.string(), closed: z.number() }))
+      .parse(d1Statement("SELECT truth, closed FROM host_d1_state WHERE id = 1", database, "hosts").results);
+  } catch (error) {
+    if (!missingTable(error, "host_d1_state")) throw error;
+  }
+  if (state?.closed === 1) throw new Error(HOST_D1_MOVES);
+  if (state?.truth === "host") return "hosts";
+  if (!mainHostTablesOpen(database)) throw new Error(HOST_D1_MOVES);
+  return "main";
+}
+
+type D1Execute = (sql: string) => { results: unknown[] };
+type D1Stores = { hosts: D1Execute; main: D1Execute };
+
+function d1Stores(database: D1Target): D1Stores & { hostStore: D1Store } {
+  const hostStore = hostTablesStore(database);
+  return {
+    hostStore,
+    hosts: (sql) => d1Statement(sql, database, hostStore),
+    main: (sql) => d1Statement(sql, database, "main"),
+  };
+}
+
+const LOOKUP_CHUNK = 100;
+
+function lookupRows<Row>(
+  execute: D1Execute,
+  ids: readonly string[],
+  pattern: RegExp,
+  query: (list: string) => string,
+  schema: z.ZodType<Row>,
+): Row[] {
+  const unique = [...new Set(ids)];
+  const rows: Row[] = [];
+  for (let start = 0; start < unique.length; start += LOOKUP_CHUNK) {
+    const list = unique
+      .slice(start, start + LOOKUP_CHUNK)
+      .map((id) => literal(id, pattern))
+      .join(", ");
+    rows.push(...z.array(schema).parse(execute(query(list)).results));
+  }
+  return rows;
+}
+
+const subscriptionRowSchema = z.object({
+  server_id: z.string(),
+  user_id: z.string(),
+  stripe_subscription_id: z.string(),
+  status: z.string(),
+  cancel_at_period_end: z.number(),
+  current_period_end: z.number().nullable(),
+  updated_at: z.number(),
+});
+type SubscriptionRow = z.infer<typeof subscriptionRowSchema>;
+
+function subscriptionsOf(main: D1Execute, serverIds: readonly string[]): Map<string, SubscriptionRow[]> {
+  const rows = lookupRows(
+    main,
+    serverIds,
+    SERVER_ID_PATTERN,
+    (list) =>
+      `SELECT server_id, user_id, stripe_subscription_id, status, cancel_at_period_end, current_period_end, updated_at
+       FROM billing_subscriptions WHERE server_id IN (${list})`,
+    subscriptionRowSchema,
+  );
+  const byServer = new Map<string, SubscriptionRow[]>();
+  for (const row of rows) byServer.set(row.server_id, [...(byServer.get(row.server_id) ?? []), row]);
+  return byServer;
+}
+
+function emailsOf(main: D1Execute, userIds: readonly string[]): Map<string, string> {
+  const rows = lookupRows(
+    main,
+    userIds,
+    ACCOUNT_ID_PATTERN,
+    (list) => `SELECT id, email FROM users WHERE id IN (${list})`,
+    z.object({ id: z.string(), email: z.string() }),
+  );
+  return new Map(rows.map((row) => [row.id, row.email]));
+}
+
+function withEmails<Row extends { owner_user_id: string }>(
+  main: D1Execute,
+  rows: readonly Row[],
+): (Omit<Row, "owner_user_id"> & { email: string | null })[] {
+  const emails = emailsOf(
+    main,
+    rows.map((row) => row.owner_user_id),
+  );
+  return rows.map(({ owner_user_id, ...row }) => ({ ...row, email: emails.get(owner_user_id) ?? null }));
+}
+
+function freeMachineText(machine: Vps) {
+  return machine.provider === "contabo"
+    ? `${machine.host} is free.`
+    : `${machine.host} is free. sync prepares it at its end.`;
+}
+
+function movingSql() {
+  return `move_started_at >= ${literal(Date.now() - DIRECT_MOVE_LEASE_MS)}`;
+}
+
 function hostAssignments(host: string) {
   return `SELECT server_id FROM hosted_servers WHERE operator_host = ${host}
     OR (delivery_host = ${host} AND desired_state = 'running' AND observed_state = 'awaiting_payment')`;
@@ -198,33 +326,39 @@ function hostAssignments(host: string) {
 
 const pendingDelivery = `configuration IS NOT NULL AND desired_state = 'running' AND observed_state = 'awaiting_payment'
   AND operator_host IS NULL AND start_requested_at IS NOT NULL
-  AND (deletion_scheduled_at IS NULL OR deletion_scheduled_at > unixepoch() * 1000)
-  AND EXISTS(SELECT 1 FROM billing_subscriptions b WHERE b.server_id = hosted_servers.server_id
-    AND b.user_id = hosted_servers.owner_user_id AND b.status = 'active')`;
+  AND (deletion_scheduled_at IS NULL OR deletion_scheduled_at > unixepoch() * 1000)`;
 
 const deliveryRow = z.object({
   server_id: z.string().regex(SERVER_ID_PATTERN),
   configuration: z.string(),
   start_requested_at: z.number(),
   delivery_host: z.string().nullable(),
+  owner_user_id: z.string(),
 });
 
-type DeliveryDatabase = (sql: string) => { results: unknown[] };
-
-export function pendingDeliveries(execute: DeliveryDatabase) {
-  return z.array(deliveryRow).parse(
-    execute(
-      `SELECT server_id, configuration, start_requested_at, delivery_host FROM hosted_servers
+export function pendingDeliveries({ hosts, main }: D1Stores) {
+  const rows = z.array(deliveryRow).parse(
+    hosts(
+      `SELECT server_id, configuration, start_requested_at, delivery_host, owner_user_id FROM hosted_servers
      WHERE ${pendingDelivery} ORDER BY start_requested_at`,
     ).results,
   );
+  const subscriptions = subscriptionsOf(
+    main,
+    rows.map((row) => row.server_id),
+  );
+  return rows.filter((row) =>
+    (subscriptions.get(row.server_id) ?? []).some(
+      (subscription) => subscription.user_id === row.owner_user_id && subscription.status === "active",
+    ),
+  );
 }
 
-export function assignDelivery(execute: DeliveryDatabase, serverId: string, vpsId: string, apply: boolean) {
+export function assignDelivery(stores: D1Stores, serverId: string, vpsId: string, apply: boolean) {
   if (!VPS_ID_PATTERN.test(vpsId)) throw new Error("Give a Leaseweb VPS ID.");
   const server = literal(serverId, SERVER_ID_PATTERN);
   const host = literal(`leaseweb:${vpsId}`, HOST_ID_PATTERN);
-  const row = pendingDeliveries(execute).find((entry) => entry.server_id === serverId);
+  const row = pendingDeliveries(stores).find((entry) => entry.server_id === serverId);
   if (!row) throw new Error("This server has no paid order that waits for delivery.");
   const order = parseConfiguredServer(row.configuration);
   if (!order) throw new Error("The server configuration is invalid.");
@@ -235,13 +369,14 @@ export function assignDelivery(execute: DeliveryDatabase, serverId: string, vpsI
          AND o.removed_at IS NULL AND o.assign_token_hash IS NOT NULL AND o.seen_at > ${seenAfter})`
     : "delivery_host IS NULL";
   const condition = `server_id = ${server} AND ${pendingDelivery} AND ${reservation}
+    AND owner_user_id = ${literal(row.owner_user_id, ACCOUNT_ID_PATTERN)}
     AND configuration = ${literal(row.configuration, /^[a-zA-Z0-9.-]+$/u)}
     AND EXISTS(SELECT 1 FROM operator_hosts o WHERE o.host_id = ${host} AND o.removed_at IS NULL
       AND o.location = ${literal(order.location.code, LOCATION_PATTERN)}
       AND o.product = ${literal(order.machine.product, PRODUCT_PATTERN)} AND o.storage_gb >= ${literal(order.storageGb)}
       AND o.assign_token_hash IS NOT NULL AND o.seen_at > ${seenAfter})
     AND NOT EXISTS(${hostAssignments(host)})`;
-  const result = execute(
+  const result = stores.hosts(
     apply
       ? `UPDATE hosted_servers SET delivery_host = ${host} WHERE ${condition} RETURNING server_id`
       : `SELECT server_id FROM hosted_servers WHERE ${condition}`,
@@ -256,10 +391,13 @@ const workRowSchema = z.object({
   operator_host: z.string().regex(HOST_ID_PATTERN),
 });
 type WorkRow = z.infer<typeof workRowSchema>;
-const archiveRowSchema = workRowSchema.extend({
+const archiveHostRowSchema = workRowSchema.extend({
   plan: z.string(),
-  email: z.string().nullable(),
   plan_ended_at: z.number().int(),
+  owner_user_id: z.string(),
+});
+const archiveRowSchema = archiveHostRowSchema.omit({ owner_user_id: true }).extend({
+  email: z.string().nullable(),
   subscription: z.string().regex(SUBSCRIPTION_PATTERN).nullable(),
 });
 type ArchiveRow = z.infer<typeof archiveRowSchema>;
@@ -719,6 +857,7 @@ class Pool {
   readonly #claimsToken: string | undefined;
   readonly #environment: NodeJS.ProcessEnv;
   readonly #contabo: ContaboApi | undefined;
+  #d1: (D1Stores & { hostStore: D1Store }) | undefined;
 
   constructor(
     apply: boolean,
@@ -753,12 +892,29 @@ class Pool {
     return isPoolReference(reference) || this.#testMachine(reference);
   }
 
+  #stores(): D1Stores & { hostStore: D1Store } {
+    this.#d1 ??= d1Stores(this.#database);
+    return this.#d1;
+  }
+
   #rows<Row>(sql: string, schema: z.ZodType<Row>): Row[] {
-    return z.array(schema).parse(d1Statement(sql, this.#database).results);
+    return z.array(schema).parse(this.#stores().hosts(sql).results);
   }
 
   #write(sql: string): number {
-    return d1Statement(`${sql.trimEnd()}\nRETURNING 1 AS changed`, this.#database).results.length;
+    return this.#stores().hosts(`${sql.trimEnd()}\nRETURNING 1 AS changed`).results.length;
+  }
+
+  #mainRows<Row>(sql: string, schema: z.ZodType<Row>): Row[] {
+    return z.array(schema).parse(this.#stores().main(sql).results);
+  }
+
+  #withEmails<Row extends { owner_user_id: string }>(rows: readonly Row[]) {
+    return withEmails(this.#stores().main, rows);
+  }
+
+  #subscriptions(serverIds: readonly string[]) {
+    return subscriptionsOf(this.#stores().main, serverIds);
   }
 
   #leaseweb(key: string, path: string, init: RequestInit = {}, timeoutMs = 30_000): Promise<Response> {
@@ -867,28 +1023,37 @@ class Pool {
       ...this.#serviceWork(),
       move: this.#planMoves(),
       reinstall: this.#machineRows("desired_state = 'deleted' AND observed_state = 'deleted'"),
-      archive: this.#rows(
-        `SELECT h.server_id, h.operator_host, h.plan, h.plan_ended_at,
-           (SELECT u.email FROM users u WHERE u.id = h.owner_user_id) AS email,
-           (SELECT s.stripe_subscription_id FROM billing_subscriptions s WHERE s.server_id = h.server_id
-            ORDER BY COALESCE(s.current_period_end, 0) DESC, s.updated_at DESC LIMIT 1) AS subscription
-         FROM hosted_servers h
-         WHERE h.operator_host IS NOT NULL AND h.desired_state = 'stopped' AND h.observed_error = 'plan_ended'
-           AND h.plan_ended_at IS NOT NULL AND NOT COALESCE(${POOL_FIRST_START_SQL}, 0)
-           AND NOT EXISTS(SELECT 1 FROM billing_subscriptions s WHERE s.server_id = h.server_id
-             AND s.status IN ${OPEN_STATUSES_SQL})
-           AND NOT EXISTS(SELECT 1 FROM hosted_server_archives a WHERE a.server_id = h.server_id
-             AND a.deleted_at IS NULL)
-         ORDER BY h.plan_ended_at`,
-        archiveRowSchema,
-      ),
+      archive: this.#archiveWork(),
     };
   }
 
+  #archiveWork(): ArchiveRow[] {
+    const ended = this.#rows(
+      `SELECT h.server_id, h.operator_host, h.plan, h.plan_ended_at, h.owner_user_id
+       FROM hosted_servers h
+       WHERE h.operator_host IS NOT NULL AND h.desired_state = 'stopped' AND h.observed_error = 'plan_ended'
+         AND h.plan_ended_at IS NOT NULL AND NOT COALESCE(${POOL_FIRST_START_SQL}, 0)
+         AND NOT EXISTS(SELECT 1 FROM hosted_server_archives a WHERE a.server_id = h.server_id
+           AND a.deleted_at IS NULL)
+       ORDER BY h.plan_ended_at`,
+      archiveHostRowSchema,
+    );
+    const subscriptions = this.#subscriptions(ended.map((row) => row.server_id));
+    return this.#withEmails(ended).flatMap((row) => {
+      const own = subscriptions.get(row.server_id) ?? [];
+      if (own.some((subscription) => OPEN_STATUSES.has(subscription.status))) return [];
+      const [latest] = own.toSorted(
+        (left, right) =>
+          (right.current_period_end ?? 0) - (left.current_period_end ?? 0) || right.updated_at - left.updated_at,
+      );
+      return [archiveRowSchema.parse({ ...row, subscription: latest?.stripe_subscription_id ?? null })];
+    });
+  }
+
   #planMoves(serverId?: string) {
-    return this.#rows(
+    const rows = this.#rows(
       `SELECT h.server_id, h.operator_host, h.plan, h.currency, o.product, h.move_requested_at, h.move_started_at,
-         (SELECT u.email FROM users u WHERE u.id = h.owner_user_id) AS email
+         h.owner_user_id
        FROM hosted_servers h JOIN operator_hosts o ON o.host_id = h.operator_host
        WHERE h.desired_state = 'running' AND h.deletion_scheduled_at IS NULL
          ${serverId === undefined ? "" : `AND h.server_id = ${literal(serverId, SERVER_ID_PATTERN)}`}
@@ -898,8 +1063,9 @@ class Pool {
          AND NOT EXISTS(SELECT 1 FROM hosted_server_archives a WHERE a.server_id = h.server_id
            AND a.deleted_at IS NULL AND a.restored_at IS NULL AND a.plan_ended_at IS NOT h.move_started_at)
        ORDER BY COALESCE(h.move_started_at, h.updated_at)`,
-      planMoveRowSchema,
+      planMoveRowSchema.omit({ email: true }).extend({ owner_user_id: z.string() }),
     );
+    return this.#withEmails(rows);
   }
 
   #dueArchives() {
@@ -920,31 +1086,36 @@ class Pool {
   }
 
   boat() {
-    const onBoat = `h.operator_host IS NULL AND h.provider_sandbox_id IS NOT NULL AND h.deleted_at IS NULL
-      AND h.desired_state != 'deleted'`;
-    const subscription = (condition: string) =>
-      `EXISTS(SELECT 1 FROM billing_subscriptions b WHERE b.server_id = h.server_id AND ${condition})`;
-    const paid = subscription("b.status IN ('active', 'trialing') AND b.cancel_at_period_end = 0");
-    const toMove = this.#rows(
-      `SELECT h.server_id, h.plan, h.currency, h.observed_state FROM hosted_servers h WHERE ${onBoat} AND ${paid}
+    const onBoat = this.#rows(
+      `SELECT h.server_id, h.plan, h.currency, h.observed_state FROM hosted_servers h
+       WHERE h.operator_host IS NULL AND h.provider_sandbox_id IS NOT NULL AND h.deleted_at IS NULL
+         AND h.desired_state != 'deleted'
        ORDER BY h.created_at`,
       z.object({ server_id: z.string(), plan: z.string(), currency: z.string(), observed_state: z.string() }),
     );
+    const subscriptions = this.#subscriptions(onBoat.map((row) => row.server_id));
+    const has = (serverId: string, matches: (subscription: SubscriptionRow) => boolean) =>
+      (subscriptions.get(serverId) ?? []).some(matches);
+    const current = (subscription: SubscriptionRow) =>
+      subscription.status === "active" || subscription.status === "trialing";
+    const paid = (serverId: string) =>
+      has(serverId, (subscription) => current(subscription) && subscription.cancel_at_period_end === 0);
+    const toMove = onBoat.filter((row) => paid(row.server_id));
     for (const row of toMove) {
       logger.info(`Move ${row.server_id}: ${row.plan}, ${row.currency}, ${row.observed_state} on boat.`);
     }
     if (toMove.length === 0) logger.info("No server with a paid plan is on boat.");
-    const [others] = this.#rows(
-      `SELECT
-         SUM(${subscription("b.status IN ('active', 'trialing') AND b.cancel_at_period_end = 1")}) AS ending,
-         SUM(${subscription("b.status IN ('past_due', 'unpaid')")}) AS past_due,
-         SUM(NOT ${subscription("b.status IN ('active', 'trialing', 'past_due', 'unpaid')")}) AS ended
-       FROM hosted_servers h WHERE ${onBoat} AND NOT ${paid}`,
-      z.object({ ending: z.number().nullable(), past_due: z.number().nullable(), ended: z.number().nullable() }),
-    );
-    logger.info(
-      `Also on boat: ${others?.ending ?? 0} whose plan ends, ${others?.past_due ?? 0} past due, ${others?.ended ?? 0} with no plan.`,
-    );
+    const others = onBoat.filter((row) => !paid(row.server_id)).map((row) => row.server_id);
+    const pastDue = (subscription: SubscriptionRow) =>
+      subscription.status === "past_due" || subscription.status === "unpaid";
+    const ending = others.filter((id) =>
+      has(id, (subscription) => current(subscription) && subscription.cancel_at_period_end === 1),
+    ).length;
+    const pastDueCount = others.filter((id) => has(id, pastDue)).length;
+    const ended = others.filter(
+      (id) => !has(id, (subscription) => current(subscription) || pastDue(subscription)),
+    ).length;
+    logger.info(`Also on boat: ${ending} whose plan ends, ${pastDueCount} past due, ${ended} with no plan.`);
   }
 
   status() {
@@ -1166,6 +1337,7 @@ class Pool {
       failed += 1;
       logger.error("The references of the machines with a new server are not set.", toLogValue(error));
     }
+    failed += await this.#prepareFreeLeaseweb();
     if (!this.#apply) logger.info("Nothing changed. Run again with --apply.");
     if (failed > 0) throw new Error(`${failed} machines failed. Run sync again.`);
   }
@@ -1184,13 +1356,55 @@ class Pool {
     if (failed > 0) throw new Error(`${failed} moves failed. Run moves again.`);
   }
 
-  async #nameMachines() {
-    const rows = this.#rows(
-      `SELECT h.server_id, h.operator_host, u.email FROM hosted_servers h JOIN users u ON u.id = h.owner_user_id
-       WHERE h.operator_host IS NOT NULL AND h.retired_sandbox_id IS NULL AND h.provider_template IS NULL
-         AND h.claim_redeemed_at IS NOT NULL AND h.observed_state = 'running'`,
-      workRowSchema.extend({ email: z.string().min(3) }),
+  async #prepareFreeLeaseweb() {
+    const unoffered = this.#rows(
+      `SELECT p.host_id FROM operator_hosts p WHERE p.removed_at IS NULL AND p.host_id LIKE 'leaseweb:%'
+         AND p.assign_token_hash IS NULL AND NOT EXISTS(${hostAssignments("p.host_id")}) ORDER BY p.host_id`,
+      z.object({ host_id: z.string().regex(HOST_ID_PATTERN) }),
     );
+    if (unoffered.length === 0) return 0;
+    if (this.#warnIfMoving()) return 1;
+    let release: Release;
+    try {
+      release = await this.#release();
+    } catch (error) {
+      logger.error("The free machines are not prepared: the release is not known.", toLogValue(error));
+      return 1;
+    }
+    let failed = 0;
+    for (const { host_id: id } of unoffered) {
+      if (this.#warnIfMoving()) return failed + 1;
+      try {
+        await this.#prepareFree(id, release, false, true);
+      } catch (error) {
+        failed += 1;
+        logger.error(`${id} is free and was not prepared. Run prepare for it.`, toLogValue(error));
+      }
+    }
+    return failed;
+  }
+
+  #warnIfMoving() {
+    const [moving] = this.#rows(
+      `SELECT server_id FROM hosted_servers WHERE ${movingSql()} LIMIT 1`,
+      z.object({ server_id: z.string() }),
+    );
+    if (!moving) return false;
+    logger.warn(
+      `Server ${moving.server_id} moves, and its target machine has no offer. The free machines are not prepared. Run sync again after the move.`,
+    );
+    return true;
+  }
+
+  async #nameMachines() {
+    const rows = this.#withEmails(
+      this.#rows(
+        `SELECT h.server_id, h.operator_host, h.owner_user_id FROM hosted_servers h
+         WHERE h.operator_host IS NOT NULL AND h.retired_sandbox_id IS NULL AND h.provider_template IS NULL
+           AND h.claim_redeemed_at IS NOT NULL AND h.observed_state = 'running'`,
+        workRowSchema.extend({ owner_user_id: z.string() }),
+      ),
+    ).flatMap(({ email, ...row }) => (email !== null && email.length >= 3 ? [{ ...row, email }] : []));
     const free = this.#rows(
       `SELECT p.host_id FROM operator_hosts p WHERE p.removed_at IS NULL
          AND NOT EXISTS(${hostAssignments("p.host_id")})`,
@@ -1294,11 +1508,7 @@ exit "$started"`,
        WHERE server_id = ${literal(row.server_id, SERVER_ID_PATTERN)} AND operator_host = ${host}
          AND observed_state = 'deleted'`,
     );
-    logger.info(
-      changes === 1
-        ? `${machine.host} is free. Run prepare to offer it for a new server.`
-        : `The row of server ${row.server_id} changed.`,
-    );
+    logger.info(changes === 1 ? freeMachineText(machine) : `The row of server ${row.server_id} changed.`);
     if (changes === 1) this.#handToWorker(machine);
   }
 
@@ -1391,7 +1601,7 @@ exit "$started"`,
         { cause: error },
       );
     }
-    logger.info(`${machine.host} is free. Run prepare to offer it for a new server.`);
+    logger.info(freeMachineText(machine));
     this.#handToWorker(machine);
     await this.#alert(
       [
@@ -1974,17 +2184,17 @@ exit "$started"`,
   }
 
   async #checkMoves(serverId?: string) {
-    const rows = this.#rows(
-      `SELECT a.object_key, a.version_id, h.server_id, h.operator_host, h.plan,
-         (SELECT u.email FROM users u WHERE u.id = h.owner_user_id) AS email
+    const moved = this.#rows(
+      `SELECT a.object_key, a.version_id, h.server_id, h.operator_host, h.plan, h.owner_user_id
        FROM hosted_server_archives a JOIN hosted_servers h ON h.server_id = a.server_id
        WHERE a.deleted_at IS NULL AND a.restored_at <= ${literal(Date.now() - MOVE_CHECK_AFTER_MS)}
          AND a.plan_ended_at IS NOT h.plan_ended_at AND h.operator_host IS NOT NULL
          AND h.desired_state = 'running' AND h.observed_state = 'running'
          ${serverId === undefined ? "" : `AND h.server_id = ${literal(serverId, SERVER_ID_PATTERN)}`}
        ORDER BY a.restored_at`,
-      movedArchiveSchema,
+      movedArchiveSchema.omit({ email: true }).extend({ owner_user_id: z.string() }),
     );
+    const rows = this.#withEmails(moved);
     let failed = 0;
     for (const row of rows) {
       try {
@@ -2488,16 +2698,23 @@ ${compress ? INSTALL_ZSTD : ""}
     if (used[0]) throw new Error(`The new server ${used[0].server_id} got ${id} first. It is not free.`);
   }
 
-  async #offer(machine: Vps) {
+  async #offer(machine: Vps, unlessMoving = false) {
     const host = literal(machine.host, HOST_ID_PATTERN);
     const token = randomBytes(32).toString("base64url");
     const hash = literal(createHash("sha256").update(token).digest("base64url"), TOKEN_HASH_PATTERN);
+    const noMove = unlessMoving ? `AND NOT EXISTS(SELECT 1 FROM hosted_servers WHERE ${movingSql()})` : "";
     const changes = this.#write(
       `UPDATE operator_hosts SET assign_token_hash = ${hash}, seen_at = NULL
        WHERE host_id = ${host} AND removed_at IS NULL
-         AND NOT EXISTS(${hostAssignments(host)})`,
+         AND NOT EXISTS(${hostAssignments(host)}) ${noMove}`,
     );
-    if (changes !== 1) throw new Error(`${machine.host} is not a free machine of the pool any more.`);
+    if (changes !== 1) {
+      throw new Error(
+        unlessMoving
+          ? `${machine.host} is not a free machine of the pool any more, or a server moves. It has no offer.`
+          : `${machine.host} is not a free machine of the pool any more.`,
+      );
+    }
     try {
       this.#remote(machine, "bash -s", { input: `${hostingCopy()}${INSTALL_ZSTD}\n` });
       this.#remote(machine, `bash ${MACHINE_HOSTING}/move-from-boat.sh offer ${machine.host}`, {
@@ -2555,64 +2772,65 @@ ${compress ? INSTALL_ZSTD : ""}
 
   async prepare(ids: string[], reinstall = false) {
     const release = await this.#release();
-    for (const id of ids) {
-      const machine = await this.#freeMachine(id);
-      const stopped = this.#stoppedAtLeaseweb(machine);
-      if (!this.#apply && stopped) {
-        logger.info(`${id} is stopped at Leaseweb. --apply starts it, then reads its state.`);
-        continue;
-      }
-      if (this.#apply) await this.#startStopped(machine, stopped);
-      const keyState = this.#machineState(machine);
-      const newKeyState =
-        keyState === null && !reinstall && this.#apply ? await this.#stateWithNewHostKey(machine) : null;
-      const state = keyState ?? newKeyState?.state ?? null;
-      const password = newKeyState?.password;
-      const otherService = Boolean(state?.user && state.authApi && state.authApi !== this.#authApiUrl());
-      const unknown = state === null && reinstall;
-      const erase = unknown || Boolean(state?.user && (state.data || otherService));
-      const upgrade = Boolean(state?.user && !state.data && isOlder(state.version, release.version));
-      const bootstrap = Boolean(state?.user && !erase && !state.bootstrapped);
-      const bootstrapAgain = bootstrap
-        ? ", run the bootstrap again because the machine has no mark of a finished bootstrap, and restart"
-        : "";
-      if (erase && !reinstall) {
-        logger.warn(
-          otherService
-            ? `${id} is free and is installed for another account service. It is not changed. ` +
-                "Run prepare with --reinstall to erase its disk."
-            : `${id} is free and has the data of a server: a first start that failed, or a move that went back. ` +
-                "It is not changed. Run prepare with --reinstall to erase its disk.",
-        );
-        continue;
-      }
-      if (unknown)
-        logger.info(`${id}: its state is not known; erase the disk, install OpenBot ${release.version}, and restart.`);
-      else if (erase) logger.info(`${id}: erase the disk, install OpenBot ${release.version}, and restart.`);
-      else if (upgrade)
-        logger.info(`${id}: install OpenBot ${release.version} over ${state?.version}${bootstrapAgain}.`);
-      else if (state?.user) {
-        if (this.#isReady(id)) {
-          logger.info(`${id} has OpenBot ${state.version || "of no known version"} and is ready for a new server.`);
-          continue;
-        }
-        logger.info(
-          `${id} has OpenBot ${state.version || "of no known version"}${bootstrapAgain}. Offer it for a new server.`,
-        );
-      } else logger.info(`${id}: install OpenBot ${release.version}, run the bootstrap, and restart.`);
-      if (!this.#apply) continue;
-      const started = Date.now();
-      const eraseKeys = erase ? await this.#eraseKeys(machine) : [];
-      const bootstrapKeys = bootstrap ? this.#operatorKeys() : undefined;
-      this.#withdrawOffer(id);
-      if (erase) await this.#erase(machine, eraseKeys);
-      if (erase || !state?.user) await this.#prepareMachine(machine, release);
-      else if (upgrade) this.#upgradeMachine(machine, release, password);
-      if (bootstrapKeys !== undefined) await this.#bootstrapMachine(machine, bootstrapKeys, password);
-      await this.#offer(machine);
-      logger.info(`${id} is prepared and ready for a new server in ${seconds(Date.now() - started)} s.`);
-    }
+    for (const id of ids) await this.#prepareFree(id, release, reinstall);
     if (!this.#apply) logger.info("Nothing changed. Run again with --apply.");
+  }
+
+  async #prepareFree(id: string, release: Release, reinstall: boolean, unlessMoving = false) {
+    const machine = await this.#freeMachine(id);
+    const stopped = this.#stoppedAtLeaseweb(machine);
+    if (!this.#apply && stopped) {
+      logger.info(`${id} is stopped at Leaseweb. --apply starts it, then reads its state.`);
+      return;
+    }
+    if (this.#apply) await this.#startStopped(machine, stopped);
+    const keyState = this.#machineState(machine);
+    const newKeyState =
+      keyState === null && !reinstall && this.#apply ? await this.#stateWithNewHostKey(machine) : null;
+    const state = keyState ?? newKeyState?.state ?? null;
+    const password = newKeyState?.password;
+    const otherService = Boolean(state?.user && state.authApi && state.authApi !== this.#authApiUrl());
+    const unknown = state === null && reinstall;
+    const erase = unknown || Boolean(state?.user && (state.data || otherService));
+    const upgrade = Boolean(state?.user && !state.data && isOlder(state.version, release.version));
+    const bootstrap = Boolean(state?.user && !erase && !state.bootstrapped);
+    const bootstrapAgain = bootstrap
+      ? ", run the bootstrap again because the machine has no mark of a finished bootstrap, and restart"
+      : "";
+    if (erase && !reinstall) {
+      logger.warn(
+        otherService
+          ? `${id} is free and is installed for another account service. It is not changed. ` +
+              "Run prepare with --reinstall to erase its disk."
+          : `${id} is free and has the data of a server: a first start that failed, or a move that went back. ` +
+              "It is not changed. Run prepare with --reinstall to erase its disk.",
+      );
+      return;
+    }
+    if (unknown)
+      logger.info(`${id}: its state is not known; erase the disk, install OpenBot ${release.version}, and restart.`);
+    else if (erase) logger.info(`${id}: erase the disk, install OpenBot ${release.version}, and restart.`);
+    else if (upgrade) logger.info(`${id}: install OpenBot ${release.version} over ${state?.version}${bootstrapAgain}.`);
+    else if (state?.user) {
+      if (this.#isReady(id)) {
+        logger.info(`${id} has OpenBot ${state.version || "of no known version"} and is ready for a new server.`);
+        return;
+      }
+      logger.info(
+        `${id} has OpenBot ${state.version || "of no known version"}${bootstrapAgain}. Offer it for a new server.`,
+      );
+    } else logger.info(`${id}: install OpenBot ${release.version}, run the bootstrap, and restart.`);
+    if (!this.#apply) return;
+    const started = Date.now();
+    const eraseKeys = erase ? await this.#eraseKeys(machine) : [];
+    const bootstrapKeys = bootstrap ? this.#operatorKeys() : undefined;
+    this.#withdrawOffer(id);
+    if (erase) await this.#erase(machine, eraseKeys);
+    if (erase || !state?.user) await this.#prepareMachine(machine, release);
+    else if (upgrade) this.#upgradeMachine(machine, release, password);
+    if (bootstrapKeys !== undefined) await this.#bootstrapMachine(machine, bootstrapKeys, password);
+    await this.#offer(machine, unlessMoving);
+    logger.info(`${id} is prepared and ready for a new server in ${seconds(Date.now() - started)} s.`);
   }
 
   #inPool(id: string) {
@@ -2806,7 +3024,7 @@ ${compress ? INSTALL_ZSTD : ""}
   }
 
   #checkOwner(owner: string, hosts: string[]) {
-    const [user] = this.#rows(
+    const [user] = this.#mainRows(
       `SELECT id FROM users WHERE email = ${literal(owner, EMAIL_PATTERN)}`,
       z.object({ id: z.string().regex(ACCOUNT_ID_PATTERN) }),
     );
@@ -3013,8 +3231,9 @@ bash ${MACHINE_HOSTING}/leaseweb-bootstrap.sh '${keys}'
 
   #announceServersChanged(host: string) {
     const now = literal(Date.now());
+    const outbox = this.#stores().hostStore === "hosts" ? "host_auth_events" : "remote_auth_events";
     const members = this.#rows(
-      `INSERT INTO remote_auth_events(event_id, payload, created_at, attempts, next_attempt_at)
+      `INSERT INTO ${outbox}(event_id, payload, created_at, attempts, next_attempt_at)
        SELECT lower(hex(randomblob(16))), json_object('type', 'account-servers-changed', 'userId', user_id), ${now}, 0, ${now}
          FROM remote_memberships WHERE host_id = ${literal(host, REMOTE_HOST_PATTERN)} AND status = 'active'
        RETURNING event_id`,
@@ -3178,13 +3397,16 @@ exit "$status"`;
       logger.info(`${step}: ${seconds(now - last)} s (total ${seconds(now - started)} s).`);
       last = now;
     };
-    const [row] = this.#rows(
-      `SELECT h.plan, h.size, h.desired_state, h.observed_state, h.observed_error, h.provider_sandbox_id, h.operator_host,
-         h.currency, u.email FROM hosted_servers h JOIN users u ON u.id = h.owner_user_id
-       WHERE h.server_id = ${literal(serverId, SERVER_ID_PATTERN)}`,
-      moveRowSchema,
+    const [hostRow] = this.#withEmails(
+      this.#rows(
+        `SELECT h.plan, h.size, h.desired_state, h.observed_state, h.observed_error, h.provider_sandbox_id,
+           h.operator_host, h.currency, h.owner_user_id FROM hosted_servers h
+         WHERE h.server_id = ${literal(serverId, SERVER_ID_PATTERN)}`,
+        moveRowSchema.omit({ email: true }).extend({ owner_user_id: z.string() }),
+      ),
     );
-    if (!row) throw new Error(`There is no server ${serverId}.`);
+    if (!hostRow?.email) throw new Error(`There is no server ${serverId}.`);
+    const row = { ...hostRow, email: hostRow.email };
     if (!isOneOf(BILLING_PLAN_IDS, row.plan)) {
       throw new Error(`Server ${serverId} has the plan ${row.plan}. No machine is set for this plan.`);
     }
@@ -3216,51 +3438,77 @@ exit "$status"`;
       logger.info("Nothing changed. Run again with --apply.");
       return;
     }
-    for (;;) {
-      if (!state?.user) this.#operatorKeys();
-      try {
-        this.#withdrawOffer(vpsId);
-        break;
-      } catch (error) {
-        if (target !== "auto") throw error;
-        logger.warn(`${vpsId} is not free any more. Select the next machine.`, toLogValue(error));
-        machine = await this.#firstFreeMachine(candidates.slice(candidates.indexOf(vpsId) + 1), product);
-        vpsId = machine.host;
-        state = this.#machineState(machine);
-        logger.info(`Move server ${serverId} to ${vpsId} (${machine.location} ${machine.product}).`);
+    const server = literal(serverId, SERVER_ID_PATTERN);
+    const boatRow = `server_id = ${server} AND provider_sandbox_id = ${literal(sandbox, SANDBOX_PATTERN)} AND operator_host IS NULL`;
+    const claim = literal(Date.now());
+    const claimed = this.#write(
+      `UPDATE hosted_servers SET move_started_at = ${claim}, updated_at = ${claim}
+       WHERE ${boatRow} AND (move_started_at IS NULL OR NOT ${movingSql()})`,
+    );
+    if (claimed !== 1) {
+      throw new Error(
+        `Server ${serverId} has a move that started in the last ${DIRECT_MOVE_LEASE_MS / 3_600_000} hours, or its row changed. Nothing changed.`,
+      );
+    }
+    let machineState: NonNullable<typeof state>;
+    try {
+      for (;;) {
+        if (!state?.user) this.#operatorKeys();
+        try {
+          this.#withdrawOffer(vpsId);
+          break;
+        } catch (error) {
+          if (target !== "auto") throw error;
+          logger.warn(`${vpsId} is not free any more. Select the next machine.`, toLogValue(error));
+          machine = await this.#firstFreeMachine(candidates.slice(candidates.indexOf(vpsId) + 1), product);
+          vpsId = machine.host;
+          state = this.#machineState(machine);
+          logger.info(`Move server ${serverId} to ${vpsId} (${machine.location} ${machine.product}).`);
+        }
       }
-    }
 
-    if (!state?.user) {
-      await this.#prepareMachine(machine, release);
-      state = this.#machineState(machine);
-    } else if (!state.data && isOlder(state.version, release.version)) {
-      logger.info(`Install OpenBot ${release.version} over ${state.version}.`);
-      this.#upgradeMachine(machine, release);
-      state = this.#machineState(machine);
-    } else {
-      this.#remote(machine, "bash -s", {
-        input: `${hostingCopy()}\nbash ${MACHINE_HOSTING}/move-from-boat.sh withdraw\n`,
-      });
+      if (!state?.user) {
+        await this.#prepareMachine(machine, release);
+        state = this.#machineState(machine);
+      } else if (!state.data && isOlder(state.version, release.version)) {
+        logger.info(`Install OpenBot ${release.version} over ${state.version}.`);
+        this.#upgradeMachine(machine, release);
+        state = this.#machineState(machine);
+      } else {
+        this.#remote(machine, "bash -s", {
+          input: `${hostingCopy()}\nbash ${MACHINE_HOSTING}/move-from-boat.sh withdraw\n`,
+        });
+      }
+      if (state?.user !== "user" || state.data || state.enabled === "enabled") {
+        throw new Error(`${vpsId} is not a prepared machine with no data and with OpenBot disabled.`);
+      }
+      if (!/^ssh-ed25519 [A-Za-z0-9+/]+=*$/u.test(state.hostKey)) throw new Error(`${vpsId} has no ed25519 host key.`);
+      machineState = state;
+      lap("Machine prepared");
+    } catch (error) {
+      this.#write(
+        `UPDATE hosted_servers SET move_started_at = NULL, updated_at = ${literal(Date.now())}
+         WHERE ${boatRow} AND move_started_at = ${claim}`,
+      );
+      throw error;
     }
-    if (state?.user !== "user" || state.data || state.enabled === "enabled") {
-      throw new Error(`${vpsId} is not a prepared machine with no data and with OpenBot disabled.`);
-    }
-    if (!/^ssh-ed25519 [A-Za-z0-9+/]+=*$/u.test(state.hostKey)) throw new Error(`${vpsId} has no ed25519 host key.`);
-    const machineState = state;
-    lap("Machine prepared");
 
     const host = literal(vpsId, HOST_ID_PATTERN);
-    const server = literal(serverId, SERVER_ID_PATTERN);
     const changes = this.#write(
       `UPDATE hosted_servers SET operator_host = ${host}, retired_sandbox_id = provider_sandbox_id,
-         size = ${literal(planSize, STATE_PATTERN)},
+         size = ${literal(planSize, STATE_PATTERN)}, move_started_at = NULL,
          provider_sandbox_id = NULL, desired_state = 'running', observed_state = 'running', observed_error = NULL,
          updated_at = ${literal(Date.now())}
-       WHERE server_id = ${server} AND provider_sandbox_id = ${literal(sandbox, SANDBOX_PATTERN)} AND operator_host IS NULL
+       WHERE ${boatRow} AND move_started_at = ${claim}
          AND plan = ${literal(row.plan, STATE_PATTERN)} AND desired_state IN ('running', 'idle')`,
     );
-    if (changes !== 1) throw new Error(`The row of server ${serverId} changed. Nothing moved.`);
+    if (changes !== 1) {
+      this.#write(
+        `UPDATE hosted_servers SET move_started_at = NULL, updated_at = ${literal(Date.now())}
+         WHERE ${boatRow} AND move_started_at = ${claim}`,
+      );
+      throw new Error(`The row of server ${serverId} changed. Nothing moved.`);
+    }
     lap("Row written");
 
     let packages: string[];
@@ -3526,9 +3774,9 @@ async function main(args: string[]) {
   const keys = option("keys");
   const environment = option("env");
   if (environment !== undefined && environment !== "test" && environment !== "local") throw new Error(USAGE);
-  const execute = (sql: string) => d1Statement(sql, environment ?? "production");
+  const stores = () => d1Stores(environment ?? "production");
   if (command === "orders" && operands.length === 0) {
-    const deliveries = pendingDeliveries(execute);
+    const deliveries = pendingDeliveries(stores());
     for (const row of deliveries) {
       const order = parseConfiguredServer(row.configuration);
       if (!order) throw new Error("The server configuration is invalid.");
@@ -3541,7 +3789,7 @@ async function main(args: string[]) {
   }
   if (command === "deliver" && operands.length === 2 && operands[0] && operands[1]) {
     const apply = args.includes("--apply");
-    const config = assignDelivery(execute, operands[0], operands[1], apply);
+    const config = assignDelivery(stores(), operands[0], operands[1], apply);
     logger.info(`${apply ? "Reserved" : "Would reserve"} Leaseweb VPS ${operands[1]} for ${operands[0]} (${config}).`);
     return;
   }

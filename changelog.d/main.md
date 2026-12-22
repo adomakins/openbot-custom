@@ -6,5 +6,6 @@
 
 - Usage could miss Codex child agents, Claude Code final token counts and Antigravity retries. Each model now uses its own rate when available.
 
-- On desktop, selecting an agent with its thread list expanded opens the main chat.
-  Previously, it could reopen a side thread. With the list collapsed, selecting the current agent keeps the active chat.
+- On desktop, click the current agent once to return to the main chat from any thread.
+  This also works when active threads appear automatically or the list is collapsed.
+  Selecting another agent resumes its conversation only when its list is collapsed.

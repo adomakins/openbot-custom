@@ -1,7 +1,7 @@
 import type { AgentIpcRequest } from "@openbot/contracts/ipc";
 import type { PayloadDecoder } from "../trusted-ipc";
 import { agentRequest, agentScope } from "./agent-inputs";
-import { type BoundHandler, payloadHandler } from "./define-ipc-group";
+import { type BoundHandler, eventPayloadHandler, payloadHandler } from "./define-ipc-group";
 import { routeToServer } from "./route-to-server";
 
 interface ScopedBranches<Payload, Result> {
@@ -16,6 +16,28 @@ export function scopedHandler<Payload, Result>(
   return payloadHandler(agentRequest(decode), ({ serverId, payload }) =>
     routeToServer(serverId, {
       local: () => branches.local(payload),
+      remote: (target) => branches.remote(payload, target),
+    }),
+  );
+}
+
+export function desktopChatHandler<Payload, Result>(
+  decode: PayloadDecoder<Payload>,
+  mainRendererIds: () => ReadonlySet<number>,
+  branches: {
+    local: (input: Payload, main: boolean) => Result | Promise<Result>;
+    remote: ScopedBranches<Payload, Result>["remote"];
+  },
+): BoundHandler<AgentIpcRequest<Payload>, Result> {
+  return eventPayloadHandler(agentRequest(decode), (event, { serverId, payload }) =>
+    routeToServer(serverId, {
+      local: () =>
+        branches.local(
+          payload,
+          Boolean(
+            event.senderFrame && event.senderFrame === event.sender.mainFrame && mainRendererIds().has(event.sender.id),
+          ),
+        ),
       remote: (target) => branches.remote(payload, target),
     }),
   );

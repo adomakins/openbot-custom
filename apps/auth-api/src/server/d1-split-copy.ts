@@ -9,9 +9,11 @@ import {
 import {
   type D1Split,
   type D1SplitTable,
+  d1SplitBlockingRows,
   d1SplitInsertRows,
   d1SplitKeptNames,
   d1SplitMovedTables,
+  d1SplitParentKey,
   d1SplitRowJson,
   d1SplitRowKey,
   d1SplitTableNamed,
@@ -88,6 +90,21 @@ interface ChangeRow {
   row_key: string;
 }
 
+interface HostRow {
+  readonly row_key: string;
+  readonly row: string;
+  readonly [parent: `p${number}`]: string | null;
+}
+
+interface ReverseEntry {
+  level: number;
+  rows: readonly HostRow[];
+}
+
+type ReverseBatch = Map<D1SplitTable, Map<string, ReverseEntry>>;
+
+type ReverseKeys = Map<D1SplitTable, Set<string>>;
+
 interface CompareCursor {
   created_at: number;
   queue_id: number;
@@ -123,6 +140,8 @@ const SETTLE_ROUNDS = 5;
 const REVERSE_BATCH = 200;
 const REVERSE_ROUNDS = 5;
 const REVERSE_BUDGET_MS = 20_000;
+const REVERSE_PULL_LEVELS = 6;
+const CUTOVER_SETTLE_LIMIT = "60 seconds";
 
 function gateSql(prefix: string): string {
   return `SELECT enabled, epoch, closed, (SELECT max(change_id) - min(change_id) FROM ${prefix}_d1_changes) AS span
@@ -167,6 +186,16 @@ function chunkRows(rows: readonly string[]): string[] {
   }
   if (current.length > 0) chunks.push(jsonArray(current));
   return chunks;
+}
+
+function addKey(keys: ReverseKeys, entry: D1SplitTable, key: string) {
+  const tableKeys = keys.get(entry) ?? new Set<string>();
+  tableKeys.add(key);
+  keys.set(entry, tableKeys);
+}
+
+function parentColumns(entry: D1SplitTable): string {
+  return (entry.parents ?? []).map((parent, index) => `, ${d1SplitParentKey(parent)} AS p${index}`).join("");
 }
 
 function canonicalRows(rows: readonly unknown[]): string {
@@ -333,6 +362,16 @@ class D1SplitCopy {
         .bind(this.#owner)
         .run(),
     );
+  }).bind(this);
+
+  readonly #renewLease = Effect.fn("D1SplitCopy.renewLease")(function* (this: D1SplitCopy, stage: D1SplitStage) {
+    const row = yield* d1Call(stage, () =>
+      this.#split
+        .prepare(`UPDATE ${this.#prefix}_d1_state SET lease_until = ?1 WHERE id = 1 AND lease_owner = ?2 RETURNING id`)
+        .bind(Date.now() + LEASE_MS, this.#owner)
+        .first<{ id: number }>(),
+    );
+    if (!row) return yield* new D1SplitCopyError({ stage, failure: "lease" });
   }).bind(this);
 
   readonly #reset = Effect.fn("D1SplitCopy.reset")(function* (this: D1SplitCopy, epoch: number) {
@@ -696,28 +735,177 @@ class D1SplitCopy {
     this: D1SplitCopy,
     backfill: ReadonlyMap<string, BackfillRow>,
   ) {
+    yield* this.#renewLease("cutover");
     yield* this.#setMainClosed("cutover", 1);
     const drained = yield* this.#settleCutover(backfill).pipe(
+      Effect.timeoutOrElse({
+        duration: CUTOVER_SETTLE_LIMIT,
+        orElse: () => Effect.fail(new D1SplitCopyError({ stage: "cutover", failure: "timeout" })),
+      }),
       Effect.onError(() => Effect.ignore(this.#setMainClosed("cutover", 0))),
       Effect.tapError((error) => Effect.ignore(this.#holdSwitch("cutover", error))),
     );
-    yield* d1Call("cutover", () =>
-      this.#split.batch([
-        this.#split.prepare(`DELETE FROM ${this.#prefix}_d1_reverse_changes`),
+    const [, flipped] = yield* d1Call("cutover", () =>
+      this.#split.batch<{ truth: string }>([
+        this.#split
+          .prepare(
+            `DELETE FROM ${this.#prefix}_d1_reverse_changes
+              WHERE EXISTS (SELECT 1 FROM ${this.#prefix}_d1_state WHERE id = 1 AND lease_owner = ?1)`,
+          )
+          .bind(this.#owner),
         this.#split
           .prepare(
             `UPDATE ${this.#prefix}_d1_state SET truth = '${this.#prefix}', closed = 1, reverse = 1, synced_at = ?1, updated_at = ?1
-              WHERE id = 1`,
+              WHERE id = 1 AND lease_owner = ?2
+             RETURNING truth`,
           )
-          .bind(this.#now),
+          .bind(this.#now, this.#owner),
       ]),
     );
+    if (!flipped?.results[0]) return yield* new D1SplitCopyError({ stage: "cutover", failure: "lease" });
     forgetD1SplitTruth(this.#split);
     yield* Effect.sleep(D1_SPLIT_TRUTH_SETTLE_MS);
     yield* this.#setSplitClosed("cutover", 0);
     yield* disableCapture(this.#spec, this.#main, this.#now, null);
     return drained;
   }).bind(this);
+
+  readonly #reverseRead = Effect.fn("D1SplitCopy.reverseRead")(function* (
+    this: D1SplitCopy,
+    batch: ReverseBatch,
+    keys: ReverseKeys,
+    level: number,
+  ) {
+    const tables = [...keys.entries()];
+    if (tables.length === 0) return;
+    const current = yield* d1Call("reverse", () =>
+      this.#split.batch<HostRow>(
+        tables.map(([entry, tableKeys]) =>
+          this.#split
+            .prepare(
+              `SELECT ${d1SplitRowKey(entry)} AS row_key, ${d1SplitRowJson(entry)} AS row${parentColumns(entry)}
+                 FROM ${entry.name} WHERE ${entry.keyMatch}`,
+            )
+            .bind(jsonArray([...tableKeys])),
+        ),
+      ),
+    );
+    tables.forEach(([entry, tableKeys], index) => {
+      const present = new Map<string, HostRow[]>();
+      for (const row of current[index]?.results ?? [])
+        present.set(row.row_key, [...(present.get(row.row_key) ?? []), row]);
+      const table = batch.get(entry) ?? new Map<string, ReverseEntry>();
+      for (const key of tableKeys) table.set(key, { level, rows: present.get(key) ?? [] });
+      batch.set(entry, table);
+    });
+  }).bind(this);
+
+  readonly #reversePull = Effect.fn("D1SplitCopy.reversePull")(function* (
+    this: D1SplitCopy,
+    batch: ReverseBatch,
+    frontier: ReverseKeys,
+    level: number,
+  ) {
+    const fresh: ReverseKeys = new Map();
+    const next: ReverseKeys = new Map();
+    const need = (entry: D1SplitTable, key: string) => {
+      const known = batch.get(entry)?.get(key);
+      if (!known) {
+        addKey(fresh, entry, key);
+        addKey(next, entry, key);
+      } else if (known.level < level) {
+        known.level = level;
+        addKey(next, entry, key);
+      }
+    };
+    const lookups: { statement: D1PreparedStatement; found: (keys: ReadonlySet<string>) => void }[] = [];
+    for (const [entry, tableKeys] of frontier) {
+      const rows = [...tableKeys].flatMap((key) => batch.get(entry)?.get(key)?.rows ?? []);
+      if (rows.length === 0) continue;
+      (entry.parents ?? []).forEach((parent, index) => {
+        const parentEntry = d1SplitTableNamed(this.#spec, parent.table);
+        if (!parentEntry || parentEntry.copyOnly) return;
+        const unknown = new Set<string>();
+        for (const row of rows) {
+          const key = row[`p${index}`];
+          if (!key) continue;
+          if (batch.get(parentEntry)?.has(key)) need(parentEntry, key);
+          else unknown.add(key);
+        }
+        if (unknown.size === 0) return;
+        lookups.push({
+          statement: this.#main
+            .prepare(
+              `SELECT ${d1SplitRowKey(parentEntry)} AS row_key FROM ${parentEntry.name} WHERE ${parentEntry.keyMatch}`,
+            )
+            .bind(jsonArray([...unknown])),
+          found: (onMain) => {
+            for (const key of unknown) if (!onMain.has(key)) need(parentEntry, key);
+          },
+        });
+      });
+      for (const unique of entry.unique ?? []) {
+        for (const chunk of chunkRows(rows.map((row) => row.row))) {
+          lookups.push({
+            statement: this.#main.prepare(d1SplitBlockingRows(entry, unique)).bind(chunk),
+            found: (blocking) => {
+              for (const key of blocking) need(entry, key);
+            },
+          });
+        }
+      }
+    }
+    if (lookups.length > 0) {
+      const results = yield* d1Call("reverse", () =>
+        this.#main.batch<{ row_key: string }>(lookups.map((lookup) => lookup.statement)),
+      );
+      lookups.forEach((lookup, index) => {
+        lookup.found(new Set((results[index]?.results ?? []).map((row) => row.row_key)));
+      });
+    }
+    return { fresh, next };
+  }).bind(this);
+
+  #reverseWrites(batch: ReverseBatch): D1PreparedStatement[] {
+    const tables = d1SplitMovedTables(this.#spec).filter((entry) => batch.has(entry));
+    for (const entry of tables) {
+      for (const item of batch.get(entry)?.values() ?? []) {
+        item.rows = item.rows.filter((row) =>
+          (entry.parents ?? []).every((parent, index) => {
+            const key = row[`p${index}`];
+            const parentEntry = d1SplitTableNamed(this.#spec, parent.table);
+            const known = key && parentEntry ? batch.get(parentEntry)?.get(key) : undefined;
+            return !known || known.rows.length > 0;
+          }),
+        );
+      }
+    }
+    const deletes = [...tables].reverse().flatMap((entry) => {
+      const removed = [...(batch.get(entry) ?? [])]
+        .filter(([, item]) => !entry.primaryKey || item.rows.length === 0)
+        .map(([key]) => key);
+      if (removed.length === 0) return [];
+      return [this.#main.prepare(`DELETE FROM ${entry.name} WHERE ${entry.keyMatch}`).bind(jsonArray(removed))];
+    });
+    const deepest = Math.max(
+      0,
+      ...tables.flatMap((entry) => [...(batch.get(entry)?.values() ?? [])].map((item) => item.level)),
+    );
+    const writes: D1PreparedStatement[] = [];
+    for (let level = deepest; level >= 0; level -= 1) {
+      for (const entry of tables) {
+        const rows = [...(batch.get(entry)?.values() ?? [])]
+          .filter((item) => item.level === level)
+          .flatMap((item) => item.rows.map((row) => row.row));
+        for (const chunk of chunkRows(rows)) {
+          writes.push(
+            this.#main.prepare(entry.primaryKey ? d1SplitUpsertRows(entry) : d1SplitInsertRows(entry)).bind(chunk),
+          );
+        }
+      }
+    }
+    return [...deletes, ...writes];
+  }
 
   readonly #reverseDrain = Effect.fn("D1SplitCopy.reverseDrain")(function* (
     this: D1SplitCopy,
@@ -741,52 +929,21 @@ class D1SplitCopy {
         caughtUp = true;
         break;
       }
-      const keys = new Map<D1SplitTable, Set<string>>();
+      const keys: ReverseKeys = new Map();
       for (const change of rows) {
         const entry = d1SplitTableNamed(this.#spec, change.table_name);
-        if (!entry) continue;
-        const tableKeys = keys.get(entry) ?? new Set<string>();
-        tableKeys.add(change.row_key);
-        keys.set(entry, tableKeys);
+        if (entry && !entry.copyOnly) addKey(keys, entry, change.row_key);
       }
-      const tables = d1SplitMovedTables(this.#spec).flatMap((entry) => {
-        const tableKeys = keys.get(entry);
-        return tableKeys ? [{ entry, keys: [...tableKeys] }] : [];
-      });
-      if (tables.length > 0) {
-        const current = yield* d1Call("reverse", () =>
-          this.#split.batch<{ row_key: string; row: string }>(
-            tables.map(({ entry, keys: tableKeys }) =>
-              this.#split
-                .prepare(
-                  `SELECT ${d1SplitRowKey(entry)} AS row_key, ${d1SplitRowJson(entry)} AS row FROM ${entry.name} WHERE ${entry.keyMatch}`,
-                )
-                .bind(jsonArray(tableKeys)),
-            ),
-          ),
-        );
-        const copies = tables.map(({ entry, keys: tableKeys }, index) => {
-          const present = current[index]?.results ?? [];
-          const presentKeys = new Set(present.map((row) => row.row_key));
-          const removed = entry.primaryKey ? tableKeys.filter((key) => !presentKeys.has(key)) : tableKeys;
-          return { entry, removed, rows: present.map((row) => row.row) };
-        });
-        const deletes = copies
-          .filter((copy) => copy.removed.length > 0)
-          .reverse()
-          .map((copy) =>
-            this.#main
-              .prepare(`DELETE FROM ${copy.entry.name} WHERE ${copy.entry.keyMatch}`)
-              .bind(jsonArray(copy.removed)),
-          );
-        const writes = copies.flatMap((copy) =>
-          chunkRows(copy.rows).map((chunk) =>
-            this.#main
-              .prepare(copy.entry.primaryKey ? d1SplitUpsertRows(copy.entry) : d1SplitInsertRows(copy.entry))
-              .bind(chunk),
-          ),
-        );
-        yield* this.#mainBatch("reverse", [...deletes, ...writes]);
+      if (keys.size > 0) {
+        const batch: ReverseBatch = new Map();
+        yield* this.#reverseRead(batch, keys, 0);
+        let frontier = keys;
+        for (let level = 1; level <= REVERSE_PULL_LEVELS && frontier.size > 0; level += 1) {
+          const pulled = yield* this.#reversePull(batch, frontier, level);
+          yield* this.#reverseRead(batch, pulled.fresh, level);
+          frontier = pulled.next;
+        }
+        yield* this.#mainBatch("reverse", this.#reverseWrites(batch));
       }
       yield* d1Call("reverse", () =>
         this.#split
@@ -891,6 +1048,12 @@ class D1SplitCopy {
     lease: LeaseRow,
   ): Effect.fn.Return<{ step: D1SplitStep; truth: D1SplitTruth; counts: CopyCounts }, D1SplitCopyError> {
     if (gate.closed === 1 && mode !== "write") yield* this.#setMainClosed("gate", 0);
+    if (gate.closed === 1 && mode === "write") {
+      const interrupted = new D1SplitCopyError({ stage: "cutover", failure: "interrupted" });
+      yield* this.#setMainClosed("cutover", 0);
+      yield* this.#holdSwitch("cutover", interrupted);
+      return yield* interrupted;
+    }
     if (mode === "off") {
       if (gate.enabled === 1) yield* disableCapture(this.#spec, this.#main, this.#now, null);
       return { step: "copy", truth: "main", counts: NO_COUNTS };

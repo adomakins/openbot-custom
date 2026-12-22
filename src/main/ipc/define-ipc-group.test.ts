@@ -3,6 +3,7 @@
 import {
   DEFAULT_SPEECH_SETTINGS,
   type DraftAttachment,
+  LOCAL_SERVER_ID,
   type SpeechModelStatus,
   type VoiceModelStatus,
   type VoiceSettings,
@@ -15,6 +16,7 @@ import { describe, expect, it, vi } from "vitest";
 import { agentRequest, agentScope, parseAgentId } from "./agent-inputs";
 import { computerUseIpcHandlers } from "./computer-use-handlers";
 import { eventPayloadHandler, handler, payloadHandler, registerIpcGroup } from "./define-ipc-group";
+import { desktopChatHandler } from "./scoped-handler";
 import {
   parseGeminiLiveAsk,
   parseGeminiLiveKey,
@@ -48,6 +50,22 @@ vi.mock("electron", () => ({
 
 const TRUSTED_EVENT = { senderFrame: { url: "openbot-app://app/index.html" } };
 const UNTRUSTED_EVENT = { senderFrame: { url: "https://evil.example/index.html" } };
+
+it("marks only local chat sent from the main desktop frame", async () => {
+  const local = vi.fn((_id: string, main: boolean) => main);
+  desktopChatHandler(parseAgentId, () => new Set([7]), { local, remote: () => false })("test:desktop-chat");
+  const invoke = registrations.get("test:desktop-chat");
+  if (!invoke) throw new Error("Missing chat handler.");
+  const mainFrame = TRUSTED_EVENT.senderFrame;
+  const event = { senderFrame: mainFrame, sender: { mainFrame, id: 7 } };
+  const message = { serverId: LOCAL_SERVER_ID, payload: "example" };
+  expect(await invoke(event, message)).toBe(true);
+  expect(await invoke({ ...event, sender: { mainFrame, id: 8 } }, message)).toBe(false);
+  expect(await invoke({ ...event, senderFrame: { ...mainFrame } }, message)).toBe(false);
+  expect(await invoke(event, { ...message, serverId: "remote" })).toBe(false);
+  expect(() => invoke(UNTRUSTED_EVENT, message)).toThrow();
+  expect(local).toHaveBeenCalledTimes(3);
+});
 
 const READY: VoiceModelStatus = { modelId: "parakeet-tdt-0.6b-v3", phase: "ready", progress: null, message: null };
 
@@ -162,6 +180,7 @@ it("only accepts browser profile access changes from the main frame of the main 
   registerIpcGroup(
     "computerUse",
     computerUseIpcHandlers({
+      sharedChrome: async () => null,
       desktopTab: async () => ({ state: "idle" }),
       cuaDriver: { state: () => Effect.succeed(state), setBrowserProfileAccess: change },
       mainRendererIds: () => new Set([7]),
@@ -182,6 +201,12 @@ it("only accepts browser profile access changes from the main frame of the main 
   if (!invoke) throw new Error("Missing browser profile access handler.");
   const mainFrame = TRUSTED_EVENT.senderFrame;
   const event = { senderFrame: mainFrame, sender: { mainFrame, id: 7 } };
+  const chrome = registrations.get("computer-use:shared-chrome");
+  if (!chrome) throw new Error("Missing shared Chrome handler.");
+  expect(() => chrome({ ...event, sender: { mainFrame, id: 8 } }, null)).toThrow("Expected the main window.");
+  expect(() => chrome({ ...event, sender: { mainFrame: {}, id: 7 } }, null)).toThrow("Expected the main window.");
+  expect(() => chrome(event, { action: "set", enabled: "true" })).toThrow("Invalid Chrome setting.");
+  expect(await chrome(event, { action: "read" })).toBeNull();
   expect(() => invoke({ ...event, sender: { mainFrame, id: 8 } }, "true")).toThrow("Expected the main window.");
   expect(() => invoke({ ...event, senderFrame: { ...mainFrame } }, true)).toThrow("Expected the main window.");
   expect(() => invoke(event, "true")).toThrow("Expected browser profile access.");

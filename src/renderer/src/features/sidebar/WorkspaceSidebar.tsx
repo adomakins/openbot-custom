@@ -275,8 +275,7 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
           )?.id,
     );
   const openAgentRow: SidebarProps["onSelectAgent"] = (agentId, threadList) => {
-    if (threadList === "expanded") return selectAgent(agentId, MAIN_THREAD_ID);
-    if (threadList === "collapsed" && agentChatShown(agentId)) return selectAgent(agentId);
+    if (agentId === activeAgentId() || threadList === "expanded") return selectAgent(agentId, MAIN_THREAD_ID);
     return openAgent(agentId);
   };
   const agentJumpOrder = () =>

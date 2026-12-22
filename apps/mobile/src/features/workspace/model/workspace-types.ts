@@ -164,6 +164,8 @@ import type {
   RoutineResultRoutineInput,
   SaveAgentInstructionsInput,
   SaveBrowserProxyInput,
+  SaveSkillSuggestionInput,
+  SaveSkillSuggestionResult,
   SaveWorkflowGraphInput,
   ServerAuditLog,
   ServerNotificationLevel,
@@ -550,6 +552,7 @@ export interface MobileWorkspaceContextValue {
   canManageSkillLearning: (serverId: string) => boolean;
   loadSkillLearning: (serverId: string) => Promise<HostSkillLearning>;
   setSkillLearning: (mode: string, serverId: string) => Promise<HostSkillLearning>;
+  saveSkillSuggestion: (input: SaveSkillSuggestionInput, serverId: string) => Promise<SaveSkillSuggestionResult>;
   canManageBrowsingMemory: (serverId: string) => boolean;
   loadBrowsingMemory: (serverId: string) => Promise<HostBrowsingMemory>;
   setBrowsingMemory: (enabled: boolean, serverId: string) => Promise<HostBrowsingMemory>;
@@ -702,6 +705,7 @@ export interface MobileWorkspaceContextValue {
   setMcpServerEnabled: (mcpServerId: string, enabled: boolean, serverId: string) => Promise<McpServerConfig[]>;
   testMcpServer: (config: McpServerConfig, serverId: string) => Promise<McpTestResult>;
   canRelayMcpSignIn: (serverId: string) => boolean;
+  canReturnMcpSignInToApp: (serverId: string) => boolean;
   macAppsUnavailable: (serverId: string) => boolean;
   hostLoadsPluginCatalog: (serverId: string) => boolean;
   hostSupportsOutlookMcp: (serverId: string) => boolean;
@@ -1171,6 +1175,7 @@ type ServerCheckKey =
   | "canManageOpenBotMcp"
   | "canManageMcpServers"
   | "canRelayMcpSignIn"
+  | "canReturnMcpSignInToApp"
   | "macAppsUnavailable"
   | "hostLoadsPluginCatalog"
   | "hostSupportsOutlookMcp"

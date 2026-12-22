@@ -121,10 +121,10 @@ That test used disposable data. The subsequent live copy is documented above.
 
 | ID | Feature | Status |
 | --- | --- | --- |
-| 01 | [Open the main chat from an expanded agent row](#01-sidebar-navigation) | [Combined preview passed](custom-changes/09-sidebar-navigation.md) |
+| 01 | [Open the main chat from the sidebar](#01-sidebar-navigation) | [Combined preview passed](custom-changes/09-sidebar-navigation.md) |
 | 02 | [Report provider usage accurately](#02-provider-usage) | [Simulated reports checked. Live totals can be incomplete](custom-changes/07-provider-usage.md) |
 | 03 | [Choose provider, model and effort per thread](#03-thread-settings) | [Combined preview and simulated turns passed](custom-changes/06-thread-harness.md) |
-| 04 | [Use a signed-in Chrome tab from desktop chat](#04-chrome-tab-access) | [Requires the matching Custom extension](custom-changes/10-chrome-tab.md) |
+| 04 | [Use a signed-in Chrome tab from desktop chat](#04-chrome-tab-access) | [Owner opt-in with the stock extension](custom-changes/10-chrome-tab.md) |
 | 05 | [Show workers in the sidebar](#05-worker-visibility) | [Combined preview passed](custom-changes/08-active-threads.md) |
 | 06 | [Hide the desktop credits shortcut](custom-changes/02-credits-shortcut.md) | Installed and confirmed |
 
@@ -133,18 +133,20 @@ Statuses refer to OpenBot Custom. Upstream and prototype notes below come from t
 
 ### 01. Sidebar navigation
 
-Manual expansion opens the full list. A temporary active thread preview keeps the resume rule.
+Select the current agent once to return from any side thread to the main chat.
 
 | Thread list | Click target | Expected result |
 | --- | --- | --- |
-| Expanded | Agent row | Open the agent's main chat, even if a thread was active last. |
-| Expanded | Thread row | Open the selected thread. |
-| Collapsed | Agent row | Keep the current behavior and resume the last conversation. |
-| Either | Expand or collapse control | Toggle the thread list without switching chats. |
+| Any | Current agent | Open the main chat and keep the thread tab. |
+| Automatic preview or manual list | Another agent | Open that agent's main chat. |
+| Collapsed | Another agent | Resume its conversation with the existing priority for threads that need attention. |
+| Automatic preview or manual list | Thread row | Open the selected thread. |
+| Any | Chevron | Toggle the thread list without switching chats. |
 
-**Acceptance check.** Open a thread, keep the list expanded and click the agent row.
-Verify that the main chat opens. Select a different thread and repeat the check.
-Then collapse the list with a thread active and verify that the agent row still resumes it.
+**Acceptance check.** Select a working thread while **All threads** is visible.
+Click the agent name once and verify that the main chat opens. Repeat after manual expansion
+and after collapse. With the list collapsed, leave a thread active, switch agents and return.
+Verify that the thread resumes.
 
 ### 02. Provider usage
 
@@ -184,13 +186,9 @@ and coordinate with [PR #29088](https://github.com/openbot-hub/openbot/pull/2908
 
 ### 04. Chrome tab access
 
-Start a task in desktop chat and use one signed-in local Chrome tab through the
-existing extension without retyping the task.
+The owner can enable [shared Chrome tabs](custom-changes/10-chrome-tab.md) per private agent for local main chat and user-opened threads. The stock extension shares up to 50 eligible tabs. Keep site prompts, sensitive-action confirmations and Take over. Recheck the member, conversation and extension session on each turn.
 
-- Require explicit approval for each request and tab. Keep site permission
-  prompts and confirmations for sensitive actions.
-- Verify that other threads cannot see the tab title, URL or contents.
-- End access immediately on revocation and automatically when the task ends.
+The optional Custom extension flow still requires approval for one request and one tab. Keep its tab details out of other threads. End each grant on revocation or task completion.
 
 The notes list both the [Chrome proposal](https://github.com/openbot-hub/openbot/issues/17386#issuecomment-7893281263)
 and the thread proposal as awaiting upstream approval.

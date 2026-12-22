@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { Effect, Exit, Schema } from "effect";
 import { pruneExpiredAuthData } from "../src/server/auth-data-retention";
 import { tickD1Split } from "../src/server/d1-split-copy";
+import { d1SplitBlockingRows } from "../src/server/d1-split-tables";
 import { HOST_D1, HOST_D1_TABLES } from "../src/server/host-d1-tables";
 import { sqliteD1 } from "./sqlite-d1";
 
@@ -118,6 +119,13 @@ function seedBaseRows(main: DatabaseSync) {
     .run(NOW - 1_000, NOW + DAY_MS, NOW - 1_000, NOW + DAY_MS, NOW - DAY_MS, NOW - 20 * 60_000);
   main
     .prepare(
+      `INSERT INTO remote_sessions(session_id, host_id, user_id, membership_id, started_at, expires_at, auth_session_hash) VALUES
+        ('rs-clash-del', 'host-1', 'owner', 'mem-1', ?, ?, 'hash-clash-del'),
+        ('rs-clash-upd', 'host-1', 'owner', 'mem-1', ?, ?, 'hash-clash-upd')`,
+    )
+    .run(NOW - 1_000, NOW + DAY_MS, NOW - 1_000, NOW + DAY_MS);
+  main
+    .prepare(
       `INSERT INTO remote_invites(invite_id, host_id, token_hash, role, created_by_user_id, expires_at, created_at, max_uses, use_count)
        VALUES ('inv-expired', 'host-1', 'inv-hash-1', 'member', 'owner', ?, ?, 1, 0)`,
     )
@@ -177,6 +185,66 @@ check(
   { missingMainFences, missingHostTriggers },
 );
 
+const IndexRows = Schema.Array(Schema.Struct({ name: Schema.String, partial: Schema.Number }));
+const ColumnRows = Schema.Array(Schema.Struct({ name: Schema.String }));
+const ForeignKeyRows = Schema.Array(Schema.Struct({ id: Schema.Number, table: Schema.String, from: Schema.String }));
+const movedNames = new Set(HOST_D1_TABLES.filter((table) => !table.copyOnly).map((table) => table.name));
+const squash = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
+const linkDrift = HOST_D1_TABLES.filter((table) => !table.copyOnly).flatMap((table) => {
+  const indexes = Schema.decodeUnknownSync(IndexRows)(
+    main
+      .prepare("SELECT name, partial FROM pragma_index_list(?) WHERE \"unique\" = 1 AND origin <> 'pk'")
+      .all(table.name),
+  );
+  const schemaUnique = indexes
+    .map((index) => {
+      const columns = Schema.decodeUnknownSync(ColumnRows)(
+        main.prepare("SELECT name FROM pragma_index_info(?) ORDER BY seqno").all(index.name),
+      ).map((column) => column.name);
+      const sql = squash(String(scalar(main, `SELECT sql FROM sqlite_master WHERE name = '${index.name}'`) ?? ""));
+      const where = index.partial ? sql.slice(sql.lastIndexOf(" where ") + 7) : "";
+      return `${columns.join(",")}|${where}`;
+    })
+    .filter((item) => item.split("|")[0] !== table.key.join(","))
+    .sort();
+  const specUnique = (table.unique ?? [])
+    .map((unique) => `${unique.columns.join(",")}|${squash(unique.where ?? "")}`)
+    .sort();
+  const foreignKeys = Schema.decodeUnknownSync(ForeignKeyRows)(
+    main.prepare('SELECT id, "table", "from" FROM pragma_foreign_key_list(?) ORDER BY id, seq').all(table.name),
+  ).filter((row) => movedNames.has(row.table));
+  const grouped = new Map<number, { table: string; columns: string[] }>();
+  for (const row of foreignKeys) {
+    const group = grouped.get(row.id) ?? { table: row.table, columns: [] };
+    group.columns.push(row.from);
+    grouped.set(row.id, group);
+  }
+  const schemaParents = [...grouped.values()].map((parent) => `${parent.table}(${parent.columns.join(",")})`).sort();
+  const specParents = (table.parents ?? []).map((parent) => `${parent.table}(${parent.columns.join(",")})`).sort();
+  return JSON.stringify(schemaUnique) === JSON.stringify(specUnique) &&
+    JSON.stringify(schemaParents) === JSON.stringify(specParents)
+    ? []
+    : [{ table: table.name, schemaUnique, specUnique, schemaParents, specParents }];
+});
+check("HOST_D1_TABLES unique indexes and split parents match the main schema", linkDrift.length === 0, linkDrift);
+
+const blockingPlans = HOST_D1_TABLES.flatMap((table) =>
+  (table.unique ?? []).map((unique) => {
+    const plan = Schema.decodeUnknownSync(Schema.Array(Schema.Struct({ detail: Schema.String })))(
+      main.prepare(`EXPLAIN QUERY PLAN ${d1SplitBlockingRows(table, unique)}`).all("[]"),
+    ).map((row) => row.detail);
+    return { table: table.name, unique: unique.columns.join(","), plan };
+  }),
+);
+const unindexedPlans = blockingPlans.filter(
+  (item) => !item.plan.some((detail) => detail.startsWith(`SEARCH ${item.table} USING`) && detail.includes("INDEX")),
+);
+check(
+  "copy-back unique lookups on main search by index instead of scanning",
+  blockingPlans.length > 0 && unindexedPlans.length === 0,
+  unindexedPlans,
+);
+
 seedBaseRows(main);
 main.prepare("UPDATE auth_sessions SET revoked_at = ? WHERE id = 'sess-open'").run(NOW);
 check(
@@ -207,6 +275,26 @@ check("shadow mode: backfill and drain settle on HOST_DB", settled, {
   hostCount: scalar(host, "SELECT COUNT(*) FROM remote_hosts"),
   sessionCount: scalar(host, "SELECT COUNT(*) FROM remote_sessions"),
 });
+
+main.prepare("UPDATE host_d1_capture SET closed = 1 WHERE id = 1").run();
+const interrupted = await Effect.runPromiseExit(
+  tickD1Split(HOST_D1, { main: mainD1, split: hostD1, mode: "write", backfillRows: 100 }, time),
+);
+time += 1_000;
+const interruptedState = host.prepare("SELECT truth, closed, hold FROM host_d1_state WHERE id = 1").get();
+check(
+  "interrupted cutover: a write-mode run that finds main fenced while truth is main re-opens main and holds the switch",
+  Exit.isFailure(interrupted) &&
+    scalar(main, "SELECT closed FROM host_d1_capture WHERE id = 1") === 0 &&
+    scalar(host, "SELECT truth FROM host_d1_state WHERE id = 1") === "main" &&
+    scalar(host, "SELECT hold FROM host_d1_state WHERE id = 1") === "cutover:interrupted",
+  {
+    failed: Exit.isFailure(interrupted),
+    mainClosed: scalar(main, "SELECT closed FROM host_d1_capture WHERE id = 1"),
+    hostState: interruptedState,
+  },
+);
+host.prepare("UPDATE host_d1_state SET hold = NULL WHERE id = 1").run();
 
 const cutover = await Effect.runPromise(
   tickD1Split(HOST_D1, { main: mainD1, split: hostD1, mode: "write", backfillRows: 100 }, time),
@@ -371,6 +459,49 @@ check(
   { hostFencedError, hostBypassError },
 );
 
+host.prepare("UPDATE remote_sessions SET ended_at = ? WHERE session_id IN ('rs-clash-del', 'rs-clash-upd')").run(time);
+host
+  .prepare(
+    `INSERT INTO remote_sessions(session_id, host_id, user_id, membership_id, started_at, expires_at, auth_session_hash) VALUES
+      ('rs-clash-del-2', 'host-1', 'owner', 'mem-1', ?, ?, 'hash-clash-del'),
+      ('rs-clash-upd-2', 'host-1', 'owner', 'mem-1', ?, ?, 'hash-clash-upd')`,
+  )
+  .run(time, time + DAY_MS, time, time + DAY_MS);
+host
+  .prepare(
+    `INSERT INTO remote_hosts(host_id, owner_user_id, name, device_public_key, machine_token_hash, auth_epoch, created_at, updated_at)
+     VALUES ('host-2', 'owner', 'Second Host', 'pub-2', 'mach-2', 1, ?, ?)`,
+  )
+  .run(time, time);
+host
+  .prepare(
+    `INSERT INTO remote_memberships(membership_id, host_id, user_id, role, status, created_at, updated_at)
+     VALUES ('mem-2', 'host-2', 'owner', 'owner', 'active', ?, ?)`,
+  )
+  .run(time, time);
+const filler = host.prepare("INSERT INTO hosting_webhook_deliveries(delivery_id, received_at) VALUES (?, ?)");
+for (let index = 0; index < 250; index += 1) filler.run(`del-filler-${index}`, time);
+host.prepare("DELETE FROM remote_sessions WHERE session_id = 'rs-clash-del'").run();
+host.prepare("UPDATE remote_sessions SET expires_at = ? WHERE session_id = 'rs-clash-upd'").run(time + 1);
+host.prepare("UPDATE remote_hosts SET name = 'Second Host 2' WHERE host_id = 'host-2'").run();
+const lateKeys = Schema.decodeUnknownSync(ReverseRows)(
+  host
+    .prepare(
+      `SELECT table_name, row_key FROM host_d1_reverse_changes
+        WHERE change_id > (SELECT change_id FROM host_d1_reverse_changes ORDER BY change_id LIMIT 1 OFFSET 199)`,
+    )
+    .all(),
+).map((row) => `${row.table_name}:${row.row_key}`);
+check(
+  "reverse log: re-changed parents and clashing sessions land after the first 200-row drain round",
+  lateKeys.includes('remote_sessions:["rs-clash-del"]') &&
+    lateKeys.includes('remote_sessions:["rs-clash-upd"]') &&
+    lateKeys.includes('remote_hosts:["host-2"]') &&
+    !lateKeys.includes('remote_sessions:["rs-clash-del-2"]') &&
+    !lateKeys.includes('remote_memberships:["mem-2"]'),
+  lateKeys.filter((key) => !key.startsWith("hosting_webhook_deliveries:")),
+);
+
 const rollback = await Effect.runPromise(
   tickD1Split(HOST_D1, { main: mainD1, split: hostD1, mode: "read", backfillRows: 100 }, time + 65_000),
 );
@@ -395,6 +526,33 @@ check(
     sweepCursor: scalar(main, "SELECT cursor FROM host_truth_sweep WHERE slot = 1"),
     deliveryCount: scalar(main, "SELECT COUNT(*) FROM hosting_webhook_deliveries WHERE delivery_id = 'del-after'"),
     closedSessionLeft: scalar(main, "SELECT COUNT(*) FROM remote_sessions WHERE session_id = 'rs-closed'"),
+  },
+);
+
+const sessionsOnMain = main
+  .prepare(
+    "SELECT session_id, ended_at, expires_at FROM remote_sessions WHERE session_id LIKE 'rs-clash-%' ORDER BY session_id",
+  )
+  .all();
+check(
+  "rollback copy-back: unique clashes and missing parents across drain rounds are written in order",
+  JSON.stringify(sessionsOnMain) ===
+    JSON.stringify([
+      { session_id: "rs-clash-del-2", ended_at: null, expires_at: time + DAY_MS },
+      { session_id: "rs-clash-upd", ended_at: time, expires_at: time + 1 },
+      { session_id: "rs-clash-upd-2", ended_at: null, expires_at: time + DAY_MS },
+    ]) &&
+    scalar(main, "SELECT name FROM remote_hosts WHERE host_id = 'host-2'") === "Second Host 2" &&
+    scalar(main, "SELECT host_id FROM remote_memberships WHERE membership_id = 'mem-2'") === "host-2" &&
+    Number(scalar(main, "SELECT COUNT(*) FROM hosting_webhook_deliveries WHERE delivery_id LIKE 'del-filler-%'")) ===
+      250 &&
+    scalar(host, "SELECT hold FROM host_d1_state WHERE id = 1") === null,
+  {
+    sessionsOnMain,
+    host2: scalar(main, "SELECT name FROM remote_hosts WHERE host_id = 'host-2'"),
+    mem2: scalar(main, "SELECT host_id FROM remote_memberships WHERE membership_id = 'mem-2'"),
+    fillers: scalar(main, "SELECT COUNT(*) FROM hosting_webhook_deliveries WHERE delivery_id LIKE 'del-filler-%'"),
+    hold: scalar(host, "SELECT hold FROM host_d1_state WHERE id = 1"),
   },
 );
 

@@ -1035,6 +1035,8 @@ function registerIpcHandlers({
     }),
     ...browserDockIpcHandlers({ browserDock }),
     ...computerUseIpcHandlers({
+      sharedChrome: (input) =>
+        service.desktopChrome ? runCauseEffect(service.desktopChrome.settings(input)) : Promise.resolve(null),
       desktopTab: (input) => runCauseEffect(service.desktopTab(input, host.conversationSender())),
       cuaDriver,
       mainRendererIds: () => agentDock.mainRendererIds,
@@ -1179,6 +1181,7 @@ function registerIpcHandlers({
     }),
     ...marketplaceLinkIpcHandlers({
       takePendingListing: () => takePendingDeepLink("marketplace")?.link ?? null,
+      takePendingMcpInstall: () => takePendingDeepLink("mcp-install")?.request ?? null,
     }),
     ...emailLinkIpcHandlers({
       takePending: () => takePendingDeepLink("email")?.link ?? null,
@@ -1302,6 +1305,7 @@ function registerIpcHandlers({
       openPath: (path) => shell.openPath(path),
     }),
     ...agentIpcHandlers({
+      mainRendererIds: () => agentDock.mainRendererIds,
       service,
       sidebarLayout,
       libraryFolders: libraryFoldersService,
@@ -1556,6 +1560,8 @@ function sendDeepLink(window: BrowserWindow, link: RendererDeepLink): boolean {
       return sendToRenderer(window, IPC_ENDPOINTS.marketplace.openListing, link.link);
     case "email":
       return sendToRenderer(window, IPC_ENDPOINTS.emailLinks.open, link.link);
+    case "mcp-install":
+      return sendToRenderer(window, IPC_ENDPOINTS.marketplace.openMcpInstall, link.request);
   }
 }
 

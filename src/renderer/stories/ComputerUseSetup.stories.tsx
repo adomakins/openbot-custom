@@ -15,7 +15,14 @@ const permissionsRequired: ComputerUseState = {
   message: null,
 };
 
-function MockedSetup(props: { state?: ComputerUseState; error?: Error; loading?: boolean; tabBusy?: boolean }) {
+function MockedSetup(props: {
+  state?: ComputerUseState;
+  error?: Error;
+  loading?: boolean;
+  tabBusy?: boolean;
+  sharing?: "ready" | "offline" | "multiple";
+}) {
+  const variant = () => (props.sharing ? "settings" : "compact");
   const previousApi = window.openbot;
   const mock = createMockOpenBot();
   mock.api.computerUse.getState = props.loading
@@ -25,6 +32,18 @@ function MockedSetup(props: { state?: ComputerUseState; error?: Error; loading?:
           throw props.error;
         }
       : async () => props.state ?? permissionsRequired;
+  let enabled = true;
+  mock.api.computerUse.sharedChrome = async (request) => {
+    if (request.action === "set") enabled = request.enabled;
+    return {
+      memberId: "owner",
+      connection: props.sharing ?? "offline",
+      agents: [
+        { id: "example", name: "Research assistant", enabled, available: true },
+        { id: "team", name: "Team assistant", enabled: false, available: false },
+      ],
+    };
+  };
   let busy = props.tabBusy;
   mock.api.computerUse.desktopTab = async ({ action }) => {
     if (action === "revoke") busy = false;
@@ -37,7 +56,10 @@ function MockedSetup(props: { state?: ComputerUseState; error?: Error; loading?:
   });
   return (
     <main class="foundation-story foundation-interaction-stage">
-      <ComputerUseSetup variant="compact" canChangeBrowserProfileAccess={props.tabBusy === true} />
+      <ComputerUseSetup
+        variant={variant()}
+        canChangeBrowserProfileAccess={props.tabBusy === true || Boolean(props.sharing)}
+      />
     </main>
   );
 }
@@ -118,6 +140,19 @@ export const ReadyWithoutInput: Story = {
       }}
     />
   ),
+};
+
+export const SharedChrome: Story = {
+  render: () => (
+    <MockedSetup
+      sharing="ready"
+      state={{ browserProfileAccess: false, status: "ready", permissions: [], message: null }}
+    />
+  ),
+};
+
+export const MultipleChromeSessions: Story = {
+  render: () => <MockedSetup sharing="multiple" />,
 };
 
 export const DesktopTabActive: Story = {

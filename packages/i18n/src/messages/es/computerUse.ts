@@ -20,6 +20,16 @@ export const messages = {
   "computerUse.unavailable.title": "El uso del equipo aún no está disponible",
   "computerUse.permissions.title": "Permisos del sistema",
   "computerUse.permissions.description": "macOS gestiona los permisos.",
+  "computerUse.sharedChrome.title": "Pestañas de Chrome compartidas en el chat de escritorio",
+  "computerUse.sharedChrome.description":
+    "Los agentes elegidos pueden ver títulos y URL de hasta 50 pestañas y controlar páginas con sesión iniciada desde el chat principal y los hilos. Los datos se envían al modelo. El acceso dura hasta que lo desactives. Los perfiles del navegador se configuran aparte.",
+  "computerUse.sharedChrome.ready":
+    "Chrome está conectado. Pide en el chat que se use una pestaña abierta. Chrome seguirá pidiendo permiso para cada sitio nuevo.",
+  "computerUse.sharedChrome.offline":
+    "En la extensión OpenBot para Chrome, inicia sesión como propietario de este servidor y activa el uso compartido de pestañas. No necesitas un código.",
+  "computerUse.sharedChrome.multiple": "Varias sesiones de Chrome comparten pestañas. Deja solo una activa.",
+  "computerUse.sharedChrome.owner": "Inicia sesión como propietario del servidor local para elegir agentes.",
+  "computerUse.sharedChrome.private": "El acceso se bloquea si otras personas pueden ver los chats del agente.",
   "computerUse.browserProfileAccess.title": "Usar perfiles del navegador con sesión iniciada",
   "computerUse.browserProfileAccess.description":
     "Todos los agentes con acceso al uso de este ordenador pueden usar la depuración remota para acceder a tus cuentas en Chrome y otros navegadores compatibles. Cambiar este ajuste reinicia el uso del ordenador.",

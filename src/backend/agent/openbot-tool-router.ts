@@ -260,6 +260,7 @@ import {
   visualReplyFileName,
   visualReplyMessageId,
 } from "./delivery-content";
+import type { DesktopChrome } from "./desktop-chrome";
 import type { DesktopTab } from "./desktop-tab";
 import type { DrainScheduler } from "./drain-scheduler";
 import {
@@ -355,12 +356,14 @@ import {
   agentAccessSummary,
   type SettingLinkSummary,
   searchChatPlaces,
+  searchPhonePlaces,
   searchServerPlaces,
   searchSettingLinks,
   settingLinkSummary,
 } from "./setting-links";
 import { type AgentSidebar, handleSidebarTool, SIDEBAR_TOOL_NAMES } from "./sidebar-tools";
 import { LOCAL_SKILL_TOOL_DEFINITIONS, type LocalSkillTools, runLocalSkillTool } from "./skill-tools";
+import { handleStartNewChatTool, type NewChatStart } from "./start-new-chat-tool";
 import { keepTeammateApprovals, teammateLimits } from "./teammate-limits";
 import { isDynamicToolCall } from "./thread-items";
 import { toolCallIdempotencyKey } from "./tool-call-idempotency";
@@ -636,6 +639,7 @@ export interface OpenBotToolRouterHooks {
   ): "quiet" | "shown" | "unanswered" | null;
   reportRoutineFailure(agentId: string, turnId: string, reason: string, channelRun: boolean): boolean;
   requestNewChat(agentId: string): void;
+  startNewChatFor(agentId: string, requesterId: string): Effect.Effect<NewChatStart>;
   steerAgentMessage(recipientAgentId: string, deliveryId: string): Effect.Effect<AgentMessageSteer>;
   searchWeb(agentId: string, query: string): Effect.Effect<string, ToolOperationFailed>;
   providerVersion(provider: AgentProvider): string | null;
@@ -705,6 +709,7 @@ export interface OpenBotToolRouterOptions {
   outlookApi?: OutlookApi | undefined;
   vaultItems?: VaultItems | null | undefined;
   codexSubagentParent?: ((childThreadId: string) => CodexSubagentParent | undefined) | undefined;
+  desktopChrome?: DesktopChrome | undefined;
   desktopTab?: DesktopTab;
   clientBrowser?: ClientBrowser | null | undefined;
   clientComputer?: ClientComputer | null | undefined;
@@ -775,6 +780,7 @@ export class OpenBotToolRouter {
   readonly #codexSubagentParent: (childThreadId: string) => CodexSubagentParent | undefined;
   readonly #browser: AgentBrowserHost;
   readonly #browserUploads: BrowserUploads;
+  readonly #desktopChrome: DesktopChrome | undefined;
   readonly #desktopTab: DesktopTab | undefined;
   readonly #clientBrowser: ClientBrowser | null;
   readonly #clientComputer: ClientComputer | null;
@@ -866,6 +872,7 @@ export class OpenBotToolRouter {
     this.#codexSubagentParent = options.codexSubagentParent ?? (() => undefined);
     this.#browser = options.browser;
     this.#browserUploads = options.browserUploads;
+    this.#desktopChrome = options.desktopChrome;
     this.#desktopTab = options.desktopTab;
     this.#clientBrowser = options.clientBrowser ?? null;
     this.#clientComputer = options.clientComputer ?? null;
@@ -1235,26 +1242,74 @@ export class OpenBotToolRouter {
                 return;
               }
             }
+            const chrome = () => {
+              const { turnId, threadId } = toolRequest.params;
+              const local = this.#desktopChrome?.access(() => {
+                if (toolRequest.subagent || toolRequest.signal?.aborted || !client.running) return null;
+                const scope = this.#conversation.historyScope(threadId, client);
+                if (scope?.agentId !== agentId) return null;
+                const items = this.#mailbox.findDeliveriesByTurn(agentId, turnId);
+                const delivery = items.length === 1 ? items[0]?.delivery : null;
+                if (!delivery || this.#fromChrome(delivery.id) || this.#mailbox.messagingOrigin(delivery.id))
+                  return null;
+                const memberId = this.#mailbox.senderMember(delivery.messageId)?.id;
+                if (!memberId) return null;
+                const taskId = this.#mailbox.taskIdForDelivery(delivery.id);
+                const expected = taskId
+                  ? this.#tasks.threadId(taskId)
+                  : this.#conversation.requireKnownAgent(agentId).threadId;
+                const snapshot = this.#conversation.snapshotWithTurn(agentId, turnId);
+                if (scope.threadId !== expected || snapshot?.threadId !== expected || snapshot.activeTurnId !== turnId)
+                  return null;
+                return { ...scope, turnId, memberId, delivery, taskId };
+              });
+              return (
+                local ?? {
+                  browser: this.#clientBrowser,
+                  requesters: toolRequest.subagent ? [] : this.#chromeRequesters(agentId, turnId),
+                  valid: () => true,
+                  signal: undefined,
+                }
+              );
+            };
             if (isClientBrowserCall(toolRequest.params.tool, callArgs)) {
               const signal = toolRequest.signal;
               if (signal?.aborted) return;
               const agent = this.#conversation.requireKnownAgent(agentId);
-              const result = yield* runClientBrowserTool(
-                this.#clientBrowser,
-                this.#chromeRequesters(agentId, toolRequest.params.turnId),
+              const access = chrome();
+              const ended = () => openBotToolFailure("Chrome access ended. Stop.");
+              const operation = runClientBrowserTool(
+                access.browser,
+                access.requesters,
                 { id: agentId, name: agent.name },
                 toolRequest.params.tool,
                 callArgs,
               ).pipe(
                 Effect.flatMap((chromeResult) =>
-                  toolRequest.params.tool === "screenshot"
+                  toolRequest.params.tool === "screenshot" && access.valid()
                     ? saveBrowserScreenshot(() => agent.workspacePath, callArgs, chromeResult)
                     : Effect.succeed(chromeResult),
                 ),
                 Effect.raceFirst(requestAborted(signal)),
               );
+              const result = yield* access.signal
+                ? operation.pipe(
+                    Effect.raceFirst(
+                      Effect.callback<DynamicToolResult>((resume) => {
+                        const revoked = () => resume(Effect.succeed(ended()));
+                        const signal = access.signal;
+                        if (!signal || signal.aborted) revoked();
+                        else signal.addEventListener("abort", revoked, { once: true });
+                        return Effect.sync(() => signal?.removeEventListener("abort", revoked));
+                      }),
+                    ),
+                  )
+                : operation;
               if (signal?.aborted || !client.running) return;
-              client.respond(toolRequest.id, this.#withBrowserPrimer(toolRequest.params.threadId, result));
+              client.respond(
+                toolRequest.id,
+                access.valid() ? this.#withBrowserPrimer(toolRequest.params.threadId, result) : ended(),
+              );
               return;
             }
             if (this.#vaultItems && VAULT_ITEM_TOOLS.has(toolRequest.params.tool)) yield* this.#vaultItems.reload();
@@ -1296,6 +1351,7 @@ export class OpenBotToolRouter {
             }
             const userControl = (tabId: string) =>
               this.#browser.awaitUserControlRelease(tabId).pipe(Effect.as(browserUserControlResult()));
+            let listReady = false;
             const operation = Effect.gen({ self: this }, function* () {
               const heldTabId = this.#browser.userControlTabFor(params);
               if (heldTabId) return yield* userControl(heldTabId);
@@ -1321,8 +1377,7 @@ export class OpenBotToolRouter {
                     onUserControl: userControl,
                     cardVault: linkVault ?? this.#attention.cardVault(client, toolRequest, params),
                   });
-                  if (params.tool === "list_tabs")
-                    return withClientTabs(result, this.#clientBrowser, this.#chromeRequesters(agentId, params.turnId));
+                  listReady = params.tool === "list_tabs" && result.success;
                   if (params.tool !== "screenshot") return result;
                   const workspacePath = () => this.#conversation.requireKnownAgent(agentId).workspacePath;
                   return yield* saveBrowserScreenshot(workspacePath, params.arguments, result);
@@ -1336,7 +1391,9 @@ export class OpenBotToolRouter {
               Effect.onInterrupt(() => Effect.sync(() => this.#browser.endControl(params.threadId, params.turnId))),
             );
             if (signal?.aborted || !client.running) return;
-            client.respond(toolRequest.id, this.#withBrowserPrimer(toolRequest.params.threadId, result));
+            const access = listReady ? chrome() : null;
+            const response = access ? withClientTabs(result, access.browser, access.requesters) : result;
+            client.respond(toolRequest.id, this.#withBrowserPrimer(toolRequest.params.threadId, response));
             return;
           }
           if (toolRequest.params.namespace === "openbot") {
@@ -3172,20 +3229,17 @@ export class OpenBotToolRouter {
 
     if (params.tool === "update_agents") return yield* handleUpdateAgentsTool(params, senderAgentId, this.#hooks);
 
-    if (params.tool === "start_new_chat") {
-      const agent = this.#store.list().find((candidate) => candidate.id === senderAgentId);
-      if (!agent || !agentNewChatAllowed(agent, this.#store.agentDefaults()))
-        return openBotToolFailure(
-          "The user has not allowed you to start a new chat. Ask the user to allow it in your settings, or to start a new chat there.",
-        );
-      if (agent.threadId !== this.#conversation.publicThreadId(senderAgentId, params.threadId))
-        return openBotToolFailure("You can start a new chat only from your own chat, not from a task or a channel.");
-      this.#hooks.requestNewChat(senderAgentId);
-      return openBotToolResult({
-        status: "requested",
-        note: "The new chat starts when this turn ends, your background subagents and commands finish, and your queue is empty. A queued message that runs first ends the request. When only routine runs wait and no background work runs, the new chat starts before them; otherwise a routine run also ends the request. Finish your answer now.",
+    if (params.tool === "start_new_chat")
+      return yield* handleStartNewChatTool(params, {
+        senderAgentId,
+        inOwnChat:
+          this.#store.get(senderAgentId)?.threadId ===
+          this.#conversation.publicThreadId(senderAgentId, params.threadId),
+        reachableAgents: this.#reachableAgents(senderAgentId, this.#memberRequesters(senderAgentId, params.turnId)),
+        allowed: (agent) => agentNewChatAllowed(agent, this.#store.agentDefaults()),
+        requestOwn: () => this.#hooks.requestNewChat(senderAgentId),
+        startFor: (agentId) => this.#hooks.startNewChatFor(agentId, senderAgentId),
       });
-    }
 
     if (params.tool === ROUTINE_NO_UPDATE_TOOL) {
       const channelRun = channelId
@@ -3616,7 +3670,8 @@ export class OpenBotToolRouter {
         const matches = searchSettingLinks(setting).map((match) => this.#settingForCaller(match, senderAgentId));
         const serverPlaces = searchServerPlaces(setting);
         const chatPlaces = searchChatPlaces(setting);
-        const found = matches.length > 0 || serverPlaces.length > 0 || chatPlaces.length > 0;
+        const phonePlaces = searchPhonePlaces(setting);
+        const found = matches.length > 0 || serverPlaces.length > 0 || chatPlaces.length > 0 || phonePlaces.length > 0;
         const apps =
           "An app in Marketplace, such as Telegram, Slack or Notion, is not a setting: for one, call suggest_marketplace_app with its id.";
         return openBotToolResult({
@@ -3624,6 +3679,7 @@ export class OpenBotToolRouter {
           matches,
           ...(serverPlaces.length > 0 ? { serverPlaces } : {}),
           ...(chatPlaces.length > 0 ? { chatPlaces } : {}),
+          ...(phonePlaces.length > 0 ? { phonePlaces } : {}),
           next: found
             ? [
                 matches.length > 0
@@ -3634,6 +3690,9 @@ export class OpenBotToolRouter {
                   : "",
                 chatPlaces.length > 0
                   ? "A chat place is a feature of the chat itself, with no id and no card: when it fits, tell the user in words where it is and what it does."
+                  : "",
+                phonePlaces.length > 0
+                  ? "A phone place is only in the OpenBot phone app, with no id and no card: when it fits, tell the user in words where it is, what it does and on which phones it shows."
                   : "",
                 apps,
                 "When none fits, try other English words once, then say that you found no setting for it.",
@@ -4398,7 +4457,8 @@ export class OpenBotToolRouter {
 
   #chromeRequesters(agentId: string, turnId: string): string[] {
     const deliveries = this.#mailbox.findDeliveriesByTurn(agentId, turnId);
-    return deliveries.some(({ delivery }) => this.#fromChrome(delivery.id))
+    return deliveries.length > 0 &&
+      deliveries.every(({ delivery }) => delivery.sender.kind === "user" && this.#fromChrome(delivery.id))
       ? this.#turnRequesters(agentId, turnId)
       : [];
   }

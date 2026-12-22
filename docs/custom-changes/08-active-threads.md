@@ -37,8 +37,9 @@ const agentThreadsOpen = (agentId: string) => threadChoices().get(agentId) === t
 const agentThreadsCollapsed = (agentId: string) => threadChoices().get(agentId) === false;
 ```
 
-For feature 01, use `agentThreadsOpen(agentId)` for agent-row navigation.
-The disclosure's `aria-expanded` describes what is visible, including automatic rows.
+[Sidebar navigation](09-sidebar-navigation.md) and the disclosure's `aria-expanded` use the same
+`visible()` value. Both automatic previews and manual lists count as expanded. Clicking the current
+agent always opens main chat, even after collapse. Only a different collapsed agent can resume a thread.
 Clicking its up arrow hides either list. The down arrow opens the standard list.
 **All threads** promotes a preview to a full manual expansion. Neither control selects a chat.
 
@@ -72,7 +73,7 @@ Live joined servers and native window behavior still need a check.
 ## Reconcile with upstream
 
 Compare the sidebar scope, thread status mapping, visibility filters and task loader after an upstream merge.
-Keep the distinction between manual expansion and automatic visibility. Test both paths with feature 01.
+Keep separate choices for manual expansion and automatic visibility. Both must open main chat on agent selection.
 If upstream supplies equivalent behavior, remove the optional activity props, observer, local row rules and
 Mac settings wiring. Preserve existing opt-outs if the preference key changes. No server, wire or database
 change is needed.

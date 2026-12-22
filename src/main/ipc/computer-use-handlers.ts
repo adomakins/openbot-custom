@@ -1,4 +1,9 @@
-import type { DesktopTabInput, DesktopTabStatus } from "@openbot/contracts/browser-extension";
+import type {
+  DesktopChromeInput,
+  DesktopChromeState,
+  DesktopTabInput,
+  DesktopTabStatus,
+} from "@openbot/contracts/browser-extension";
 import { createOpenBotLogger, toLogValue } from "@openbot/logging";
 import { runCauseEffect } from "../../backend/effect-boundary";
 import type { ComputerUsePermissionHelpWindowController } from "../computer-use-permission-help-window";
@@ -10,6 +15,20 @@ import { authorizedHandler, eventHandler, handler, type IpcGroupHandlers, payloa
 import { isObject, requireString } from "./validation";
 
 const logger = createOpenBotLogger("computer-use");
+
+function parseSharedChrome(value: unknown): DesktopChromeInput {
+  if (isObject(value)) {
+    if (value.action === "read") return { action: "read" };
+    if (value.action === "set" && typeof value.enabled === "boolean")
+      return {
+        action: "set",
+        memberId: requireString(value.memberId, "memberId"),
+        agentId: requireString(value.agentId, "agentId"),
+        enabled: value.enabled,
+      };
+  }
+  throw new Error("Invalid Chrome setting.");
+}
 
 function parseDesktopTab(value: unknown): DesktopTabInput {
   if (!isObject(value)) throw new Error("Invalid desktop tab request.");
@@ -25,6 +44,7 @@ function parseDesktopTab(value: unknown): DesktopTabInput {
 }
 
 export interface ComputerUseIpcDependencies {
+  sharedChrome: (input: DesktopChromeInput) => Promise<DesktopChromeState>;
   desktopTab: (input: DesktopTabInput) => Promise<DesktopTabStatus>;
   cuaDriver: Pick<CuaDriverRuntime, "state" | "setBrowserProfileAccess">;
   mainRendererIds: () => ReadonlySet<number>;
@@ -37,6 +57,7 @@ export interface ComputerUseIpcDependencies {
 }
 
 export function computerUseIpcHandlers({
+  sharedChrome,
   desktopTab,
   cuaDriver,
   mainRendererIds,
@@ -47,6 +68,18 @@ export function computerUseIpcHandlers({
   const state = () => runCauseEffect(cuaDriver.state());
   return {
     computerUse: {
+      sharedChrome: authorizedHandler(
+        (event) => {
+          if (
+            !event.senderFrame ||
+            event.senderFrame !== event.sender.mainFrame ||
+            !mainRendererIds().has(event.sender.id)
+          )
+            throw new Error("Expected the main window.");
+        },
+        parseSharedChrome,
+        (_event, input) => sharedChrome(input),
+      ),
       desktopTab: authorizedHandler(
         (event) => {
           if (

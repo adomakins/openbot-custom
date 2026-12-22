@@ -22,6 +22,7 @@ function chromeKey(sessionId: string): string {
 }
 
 interface Presence {
+  desktopSession: symbol;
   memberId: string;
   tabs: ClientTab[];
   order: number;
@@ -65,10 +66,12 @@ export class ClientBrowserHub implements ClientBrowser {
     if (!presence.sharing) return;
     const kept = this.#presence.get(sessionId);
     if (kept) clearTimeout(kept.expiry);
+    else for (const session of this.#sessions(memberId)) session.presence.desktopSession = Symbol();
     const expiry = setTimeout(() => this.sessionEnded(sessionId), this.#timing.presenceMs);
     expiry.unref?.();
     this.#presence.set(sessionId, {
       memberId,
+      desktopSession: kept?.desktopSession ?? Symbol(),
       tabs: presence.tabs,
       order: kept?.order ?? ++this.#order,
       expiry,
@@ -79,6 +82,7 @@ export class ClientBrowserHub implements ClientBrowser {
   connectionLost(sessionId: string): void {
     const presence = this.#presence.get(sessionId);
     if (!presence || presence.reconnecting) return;
+    presence.desktopSession = Symbol();
     presence.reconnecting = setTimeout(() => this.sessionEnded(sessionId), this.#timing.reconnectMs);
     presence.reconnecting.unref?.();
   }
@@ -115,6 +119,12 @@ export class ClientBrowserHub implements ClientBrowser {
     return this.#presence.has(sessionId);
   }
 
+  desktopSession(memberId: string): symbol | null {
+    const sessions = this.#sessions(memberId);
+    const first = sessions[0]?.presence;
+    return sessions.length === 1 && first && !first.reconnecting ? first.desktopSession : null;
+  }
+
   tabs(memberId: string): SharedChrome[] | null {
     const chromes = this.#sessions(memberId).map(({ sessionId, presence }) => ({
       chrome: chromeKey(sessionId),
@@ -128,6 +138,7 @@ export class ClientBrowserHub implements ClientBrowser {
     chrome: string,
     agent: { id: string; name: string },
     command: ClientBrowserCommand,
+    desktopSession?: symbol,
   ): Effect.Effect<ClientBrowserResult, ClientBrowserFailed> {
     return Effect.suspend(() => {
       const sessions = this.#sessions(memberId);
@@ -156,9 +167,13 @@ export class ClientBrowserHub implements ClientBrowser {
           undelivered: null,
           answer: (answer) => resume(Effect.succeed(answer)),
         };
+        if (desktopSession && this.desktopSession(memberId) !== desktopSession) {
+          resume(Effect.succeed(refused(event.id, "not-shared")));
+          return;
+        }
         this.#pending.set(event.id, pending);
         if (this.#send(memberId, sessionId, event)) return;
-        if (this.#presence.get(sessionId)?.reconnecting) {
+        if (!desktopSession && this.#presence.get(sessionId)?.reconnecting) {
           pending.undelivered = event;
           return;
         }

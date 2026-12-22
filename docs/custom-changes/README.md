@@ -11,8 +11,8 @@ Use the [roadmap](../openbot-custom.md) for planned work. This catalog describes
 | [05. Copy agents between servers](05-agent-transfer.md) | Agent history, workspace files, permissions and the schedule switch | 2026-12-20 |
 | [06. Per-thread models](06-thread-harness.md) | Provider, model and effort for manual and agent-created threads | 2026-12-20 |
 | [07. Provider usage](07-provider-usage.md) | Main turns, internal agents, other model calls and incomplete data | 2026-12-20 |
-| [08. Active threads](08-active-threads.md) | Automatic previews, worker counts and local settings | 2026-12-20 |
-| [09. Sidebar navigation](09-sidebar-navigation.md) | Main chat, resume rules and keyboard checks | 2026-12-20 |
+| [08. Active threads](08-active-threads.md) | Automatic previews, worker counts and local settings | 2026-12-21 |
+| [09. Sidebar navigation](09-sidebar-navigation.md) | Main chat, resume rules and keyboard checks | 2026-12-21 |
 | [10. One Chrome tab](10-chrome-tab.md) | Desktop draft, extension, approval and revocation | 2026-12-20 |
 
 ## Maintenance

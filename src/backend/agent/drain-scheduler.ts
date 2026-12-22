@@ -8,6 +8,7 @@ import {
   agentProviderDescriptor,
   CHANNEL_RESUME_ITEM_TYPE,
   type ConversationMessage,
+  type TeamRole,
 } from "@openbot/contracts/ipc";
 import type { ClientComputerInfo } from "@openbot/contracts/team-protocol/client-computer-v1";
 import { isFixedSourceText, matchingSourceKeys, sourceText } from "@openbot/i18n/source";
@@ -137,10 +138,12 @@ export interface DrainHooks {
   tagReferences(agentId: string, threadId: string | null): TagReferenceSource;
   hasMeetingTranscript(threadId: string): boolean;
   liveVoiceRelayed(deliveryId: string): LiveVoiceRelayed | null;
+  sharedChrome?(deliveryId: string): boolean;
   desktopTab?(deliveryId: string): boolean;
   fromChrome(deliveryId: string): boolean;
   sendsVoiceAudio(provider: string): boolean;
   sharedComputers(memberId: string | undefined): readonly ClientComputerInfo[];
+  senderRole(memberId: string | undefined): TeamRole | null;
   closedQuestions(deliveryId: string): readonly string[];
   chatGuidance: ChatGuidance;
   reminderText(agent: AgentSummary, threadId: string, ref: ReminderReference): string | null;
@@ -166,6 +169,7 @@ export interface DrainHooks {
   deliveriesStarting(deliveryIds: readonly string[], start: DeliveryStart): void;
   startRequestedNewChat(agentId: string, queuedRuns?: readonly string[]): Effect.Effect<void>;
   dropRequestedNewChat(agentId: string): void;
+  newChatBeforeQueued(agentId: string, deliveryIds: readonly string[]): boolean;
   signInWait(agentId: string, provider: AgentProvider): void;
   stoppedTurnBlocks(agentId: string): boolean;
   waitsForStoppedTurn(agentId: string): boolean;
@@ -855,14 +859,16 @@ export class DrainScheduler {
         const ownSession = this.#runsInOwnSession(context);
         if (agent && publicThreadId === agent.threadId) {
           const queued = this.#mailbox.laneQueuedIds(agentId, null);
+          const waiting = [...new Set([context.delivery.id, ...queued])];
           if (
-            ownSession &&
-            queued.every((id) => {
-              const queuedContext = this.#mailbox.getDelivery(id);
-              return queuedContext !== null && this.#runsInOwnSession(queuedContext);
-            })
+            (ownSession &&
+              queued.every((id) => {
+                const queuedContext = this.#mailbox.getDelivery(id);
+                return queuedContext !== null && this.#runsInOwnSession(queuedContext);
+              })) ||
+            this.#hooks.newChatBeforeQueued(agentId, waiting)
           )
-            yield* this.#hooks.startRequestedNewChat(agentId, queued);
+            yield* this.#hooks.startRequestedNewChat(agentId, ownSession ? queued : waiting);
           this.#hooks.dropRequestedNewChat(agentId);
         }
         const session =
@@ -1166,11 +1172,13 @@ export class DrainScheduler {
               shownReports: index === 0 ? shownReports : [],
               tags,
               liveVoice: this.#hooks.liveVoiceRelayed(item.delivery.id),
+              sharedChrome: batch.length === 1 && this.#hooks.sharedChrome?.(item.delivery.id) === true,
               desktopTab: this.#hooks.desktopTab?.(item.delivery.id) === true,
               fromChrome: this.#hooks.fromChrome(item.delivery.id),
               sendsVoiceAudio: this.#hooks.sendsVoiceAudio(providerForAgent(agent)),
               sharedComputers: this.#hooks.sharedComputers(this.#mailbox.senderMember(item.delivery.messageId)?.id),
               sender: this.#mailbox.senderMember(item.delivery.messageId),
+              senderRole: this.#hooks.senderRole(this.#mailbox.senderMember(item.delivery.messageId)?.id),
               closedQuestions: this.#hooks.closedQuestions(item.delivery.id),
               chatGuidance:
                 mainLane && index === openThreadsItem && !item.resumeAfterUsageLimit

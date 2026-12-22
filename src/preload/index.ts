@@ -280,6 +280,7 @@ import {
   decodePendingEmailLink,
   decodePendingListing,
   decodePendingMarketplaceListing,
+  decodePendingMcpInstall,
   decodeProviderDetectionSettings,
   decodeReferralState,
   decodeRemoteDesktopSetupFromMain,
@@ -337,6 +338,7 @@ import {
   decodeComputerUseState,
   decodeDesktopTab,
   decodeScreenRecordingAccess,
+  decodeSharedChrome,
 } from "./computer-use-decoding";
 import {
   decodeActiveQueues,
@@ -1074,6 +1076,7 @@ const openbotApi: OpenBotDesktopApi = {
     setXWayland: decodeVoid,
   }),
   computerUse: bridgeGroup(IPC_ENDPOINTS.computerUse, {
+    sharedChrome: decodeSharedChrome,
     desktopTab: decodeDesktopTab,
     getState: decodeComputerUseState,
     setBrowserProfileAccess: decodeComputerUseState,
@@ -2012,6 +2015,8 @@ const openbotApi: OpenBotDesktopApi = {
   marketplace: bridgeGroup(IPC_ENDPOINTS.marketplace, {
     takePendingListing: decodePendingMarketplaceListing,
     openListing: dropInvalid(decodePendingMarketplaceListing),
+    takePendingMcpInstall: decodePendingMcpInstall,
+    openMcpInstall: dropInvalid(decodePendingMcpInstall),
   }),
   emailLinks: bridgeGroup(IPC_ENDPOINTS.emailLinks, {
     takePending: decodePendingEmailLink,

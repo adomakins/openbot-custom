@@ -1,3 +1,4 @@
+import type { DesktopChromeInput, DesktopChromeState } from "@openbot/contracts/browser-extension";
 import type { ComputerUseState, MacPermissionId } from "@openbot/contracts/ipc";
 import type { AppTextKey } from "@openbot/i18n";
 import {
@@ -293,6 +294,9 @@ export function ComputerUseSetup(props: ComputerUseSetupProps) {
         </Alert>
       </Show>
 
+      <Show when={props.canChangeBrowserProfileAccess}>
+        <SharedChromeSettings />
+      </Show>
       <Show when={props.canChangeBrowserProfileAccess && state() !== null}>
         <ItemGroup class="settings-modal-card computer-use-card">
           <SwitchField
@@ -304,7 +308,6 @@ export function ComputerUseSetup(props: ComputerUseSetupProps) {
             description={t("computerUse.browserProfileAccess.description")}
           />
         </ItemGroup>
-        <DesktopTabSettings />
         <Show when={accessError()}>
           <Alert tone="danger" class="computer-use-alert" role="alert">
             <AlertContent>
@@ -349,7 +352,92 @@ export function ComputerUseSetup(props: ComputerUseSetupProps) {
   );
 }
 
-function DesktopTabSettings() {
+function SharedChromeSettings() {
+  const { t } = useText();
+  const [state, setState] = createSignal<DesktopChromeState>(null);
+  const [saving, setSaving] = createSignal(false);
+  const [failed, setFailed] = createSignal(false);
+  let revision = 0;
+  const connection = () => {
+    const status = state()?.connection;
+    if (!status) return t("computerUse.sharedChrome.owner");
+    if (status === "multiple") return t("computerUse.sharedChrome.multiple");
+    return status === "ready" ? t("computerUse.sharedChrome.ready") : t("computerUse.sharedChrome.offline");
+  };
+  async function update(input: DesktopChromeInput) {
+    const id = ++revision;
+    const change = input.action === "set";
+    if (change) setSaving(true);
+    try {
+      const next = await computerUsePort().computerUse.sharedChrome(input);
+      if (revision !== id) return;
+      setState(next);
+      if (change) setFailed(!next);
+    } catch {
+      if (revision === id) {
+        setFailed(true);
+        if (!change) setState(null);
+      }
+    } finally {
+      if (change && id === revision) setSaving(false);
+    }
+  }
+  onSettled(() => {
+    void update({ action: "read" });
+    const timer = window.setInterval(() => {
+      if (!saving()) void update({ action: "read" });
+    }, 4000);
+    return () => {
+      revision++;
+      window.clearInterval(timer);
+    };
+  });
+  return (
+    <SettingsSection
+      title={t("computerUse.sharedChrome.title")}
+      description={t("computerUse.sharedChrome.description")}
+      data-settings-row="computerUse.sharedChrome.title"
+    >
+      <ItemGroup class="settings-modal-card computer-use-card">
+        <Item class="settings-modal-row computer-use-row">
+          <ItemContent>
+            <ItemDescription>
+              <span role="status">{connection()}</span>
+            </ItemDescription>
+          </ItemContent>
+        </Item>
+        <For each={state()?.agents} keyed={(agent) => agent.id}>
+          {(agent) => {
+            const disabled = () => saving() || (!agent().available && !agent().enabled);
+            const detail = () => (agent().available ? undefined : t("computerUse.sharedChrome.private"));
+            return (
+              <SwitchField
+                label={agent().name}
+                description={detail()}
+                checked={agent().enabled}
+                disabled={disabled()}
+                onChange={(enabled) => {
+                  const memberId = state()?.memberId;
+                  if (memberId && !disabled()) void update({ action: "set", memberId, agentId: agent().id, enabled });
+                }}
+              />
+            );
+          }}
+        </For>
+      </ItemGroup>
+      <Show when={failed()}>
+        <Alert tone="danger" role="alert">
+          <AlertContent>
+            <AlertDescription>{t("settings.preferences.saveFailed")}</AlertDescription>
+          </AlertContent>
+        </Alert>
+      </Show>
+      <DesktopTabSettings sharing={state()?.connection === "ready" || state()?.connection === "multiple"} />
+    </SettingsSection>
+  );
+}
+
+function DesktopTabSettings(props: { sharing: boolean }) {
   const { t } = useText();
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal(false);
@@ -374,30 +462,34 @@ function DesktopTabSettings() {
     };
   });
   return (
-    <ItemGroup class="settings-modal-card computer-use-card">
-      <Item class="settings-modal-row computer-use-row" data-settings-row="composer.desktopTab.title">
-        <ItemContent>
-          <ItemTitle>{t("composer.desktopTab.title")}</ItemTitle>
-          <ItemDescription>{t("composer.desktopTab.setup")}</ItemDescription>
-          <ItemDescription>
-            <span role="status">
-              {error()
-                ? t("composer.desktopTab.failed")
-                : busy()
-                  ? t("composer.desktopTab.busy")
-                  : t("composer.desktopTab.idle")}
-            </span>
-          </ItemDescription>
-        </ItemContent>
-        <Show when={busy()}>
-          <ItemActions>
-            <Button type="button" variant="outline" size="sm" onClick={() => void refresh(true)}>
-              {t("composer.desktopTab.stop")}
-            </Button>
-          </ItemActions>
-        </Show>
-      </Item>
-    </ItemGroup>
+    <Show when={!props.sharing || busy() || error()}>
+      <ItemGroup class="settings-modal-card computer-use-card">
+        <Item class="settings-modal-row computer-use-row" data-settings-row="composer.desktopTab.title">
+          <ItemContent>
+            <ItemTitle>{t("composer.desktopTab.title")}</ItemTitle>
+            <Show when={!props.sharing || busy()}>
+              <ItemDescription>{t("composer.desktopTab.setup")}</ItemDescription>
+            </Show>
+            <ItemDescription>
+              <span role="status">
+                {error()
+                  ? t("composer.desktopTab.failed")
+                  : busy()
+                    ? t("composer.desktopTab.busy")
+                    : t("composer.desktopTab.idle")}
+              </span>
+            </ItemDescription>
+          </ItemContent>
+          <Show when={busy()}>
+            <ItemActions>
+              <Button type="button" variant="outline" size="sm" onClick={() => void refresh(true)}>
+                {t("composer.desktopTab.stop")}
+              </Button>
+            </ItemActions>
+          </Show>
+        </Item>
+      </ItemGroup>
+    </Show>
   );
 }
 

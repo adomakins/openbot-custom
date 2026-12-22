@@ -15,7 +15,6 @@ import { useSidebarScope } from "./sidebar-scope";
 
 export function SidebarAgentRow(rowProps: { agent: AgentProfile; waiting?: boolean; userHidden?: boolean }) {
   const {
-    agentThreadsOpen,
     dragOffset,
     draggedChatId,
     endChatDragging,
@@ -67,6 +66,7 @@ export function SidebarAgentRow(rowProps: { agent: AgentProfile; waiting?: boole
   const [rowElement, setRowElement] = createSignal<HTMLElement>();
   const [threadCardOpen, setThreadCardOpen] = createSignal(false);
   const coverOpen = () => menuOpen() || threadCardOpen();
+  let threadsVisible = false;
   let dragFromThreads = false;
   const threads = () => (props.compact || paused() ? undefined : props.agentThreads);
   const limit = () => {
@@ -101,7 +101,7 @@ export function SidebarAgentRow(rowProps: { agent: AgentProfile; waiting?: boole
         onClick={(event: MouseEvent) => {
           if (sidebarClickIsSuppressed(event)) return;
           const agentId = rowProps.agent.id;
-          if (threads()) props.onSelectAgent(agentId, agentThreadsOpen(agentId) ? "expanded" : "collapsed");
+          if (threads()) props.onSelectAgent(agentId, threadsVisible ? "expanded" : "collapsed");
           else props.onSelectAgent(agentId);
         }}
       >
@@ -232,6 +232,9 @@ export function SidebarAgentRow(rowProps: { agent: AgentProfile; waiting?: boole
             agentName={rowProps.agent.name}
             row={rowElement()}
             menuOpen={menuOpen()}
+            onVisibilityChange={(visible) => {
+              threadsVisible = visible;
+            }}
             onCardChange={setThreadCardOpen}
           />
         )}

@@ -359,6 +359,7 @@ export function SidebarAgentThreads(threadProps: {
   agentName: string;
   row: HTMLElement | undefined;
   menuOpen: boolean;
+  onVisibilityChange: (visible: boolean) => void;
   onCardChange?: ((open: boolean) => void) | undefined;
 }) {
   const { t, format } = useText();
@@ -438,6 +439,7 @@ export function SidebarAgentThreads(threadProps: {
     },
   );
   createEffect(visible, (open) => {
+    untrack(() => threadProps.onVisibilityChange(open));
     if (open) close();
   });
   createEffect(expanded, (open) => {
@@ -454,6 +456,7 @@ export function SidebarAgentThreads(threadProps: {
   );
   onCleanup(() => {
     clear();
+    threadProps.onVisibilityChange(false);
     threadProps.onCardChange?.(false);
   });
   createEffect(

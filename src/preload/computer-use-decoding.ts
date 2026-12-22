@@ -1,4 +1,8 @@
-import { DESKTOP_TAB_STATES, type DesktopTabStatus } from "@openbot/contracts/browser-extension";
+import {
+  DESKTOP_TAB_STATES,
+  type DesktopChromeState,
+  type DesktopTabStatus,
+} from "@openbot/contracts/browser-extension";
 import {
   COMPUTER_USE_STATUSES,
   type ComputerUseCoveredArea,
@@ -11,6 +15,32 @@ import {
   isAvatarColor,
 } from "@openbot/contracts/ipc";
 import { isDynamicRecord, isOneOf, isString } from "@openbot/contracts/runtime-values";
+
+export function decodeSharedChrome(value: unknown): DesktopChromeState {
+  if (value === null) return null;
+  if (
+    !isDynamicRecord(value) ||
+    !isString(value.memberId) ||
+    !isOneOf(["ready", "offline", "multiple"] as const, value.connection) ||
+    !Array.isArray(value.agents)
+  )
+    throw new Error("Invalid Chrome state.");
+  return {
+    memberId: value.memberId,
+    connection: value.connection,
+    agents: value.agents.map((agent: unknown) => {
+      if (
+        !isDynamicRecord(agent) ||
+        !isString(agent.id) ||
+        !isString(agent.name) ||
+        typeof agent.enabled !== "boolean" ||
+        typeof agent.available !== "boolean"
+      )
+        throw new Error("Invalid Chrome agent.");
+      return { id: agent.id, name: agent.name, enabled: agent.enabled, available: agent.available };
+    }),
+  };
+}
 
 export function decodeDesktopTab(value: unknown): DesktopTabStatus {
   if (isDynamicRecord(value) && isOneOf(DESKTOP_TAB_STATES, value.state)) {

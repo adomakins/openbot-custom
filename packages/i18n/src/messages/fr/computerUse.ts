@@ -20,6 +20,17 @@ export const messages = {
   "computerUse.unavailable.title": "Computer Use n’est pas encore disponible",
   "computerUse.permissions.title": "Autorisations du système",
   "computerUse.permissions.description": "macOS gère les autorisations.",
+  "computerUse.sharedChrome.title": "Onglets Chrome partagés dans le chat sur ordinateur",
+  "computerUse.sharedChrome.description":
+    "Les agents choisis peuvent voir les titres et les URL de 50 onglets au maximum et contrôler les pages connectées depuis le chat principal et ses fils. Le modèle reçoit les données des pages. L’accès reste actif jusqu’à sa désactivation. Les profils du navigateur ont leur propre réglage.",
+  "computerUse.sharedChrome.ready":
+    "Chrome est connecté. Demandez dans le chat d’utiliser un onglet ouvert. Chrome demande toujours l’autorisation pour chaque nouveau site.",
+  "computerUse.sharedChrome.offline":
+    "Dans l’extension OpenBot pour Chrome, connectez-vous à ce serveur en tant que propriétaire et activez le partage des onglets. Aucun code requis.",
+  "computerUse.sharedChrome.multiple":
+    "Plusieurs sessions Chrome partagent leurs onglets. Gardez le partage actif dans une seule session.",
+  "computerUse.sharedChrome.owner": "Connectez-vous en tant que propriétaire du serveur local pour choisir les agents.",
+  "computerUse.sharedChrome.private": "L’accès est bloqué si d’autres personnes peuvent voir les chats de cet agent.",
   "computerUse.browserProfileAccess.title": "Utiliser les profils de navigateur connectés",
   "computerUse.browserProfileAccess.description":
     "Tous les agents autorisés à utiliser cet ordinateur peuvent accéder à vos comptes dans Chrome et les autres navigateurs compatibles via le débogage à distance. Toute modification relance le contrôle de l’ordinateur.",

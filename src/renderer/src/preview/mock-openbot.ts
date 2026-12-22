@@ -1799,6 +1799,7 @@ export function createMockOpenBot(options: MockOpenBotOptions = {}): MockOpenBot
       onExit: () => () => undefined,
     },
     computerUse: {
+      sharedChrome: async () => null,
       desktopTab: async () => ({ state: "idle" }),
       getState: async () => computerUseState(),
       setBrowserProfileAccess: async (enabled) => {
@@ -4399,6 +4400,11 @@ export function createMockOpenBot(options: MockOpenBotOptions = {}): MockOpenBot
     marketplace: {
       takePendingListing: async () => null,
       onOpenListing: (listener) => {
+        void listener;
+        return () => undefined;
+      },
+      takePendingMcpInstall: async () => null,
+      onOpenMcpInstall: (listener) => {
         void listener;
         return () => undefined;
       },

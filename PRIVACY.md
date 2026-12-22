@@ -1933,9 +1933,17 @@ of the list that it has. Except for shared tabs (below), the extension does not 
 pages you visit. The extension's product analytics, which "Product analytics" describes,
 go to OpenBot's self-hosted analytics and contain none of this content.
 
-Shared tabs are always on while you are signed in to the extension; to stop them, sign out. Your
-open tabs are shared only with your own agents, and an agent uses them only for a message that you
-send from the side panel; for a message in the OpenBot app, it uses its own browser. The extension tells
+Check **Share browser tabs** in the extension settings. Turn it off or sign out to stop sharing.
+While sharing is on, agents can use tabs for requests from the extension side panel.
+In OpenBot Custom the local owner can also enable individual private agents in **Settings > Computer Use >
+Shared Chrome tabs in desktop chat**. This separate permission starts off. The app saves the owner
+account, member and selected agent IDs on this computer. Until disabled, it lets those agents list
+and control shared tabs in the owner's local main chat and user-opened threads. Tab titles and
+addresses can reach the model even before site approval. Page text and screenshots an agent reads
+can also go to its model. Turning an agent off blocks further desktop requests and drops late
+results. It cannot undo actions already sent to Chrome or erase data already sent to the model.
+
+When sharing is on, the extension tells
 your server the address, title and active state of your open web tabs (at most 50, the tab that you
 look at first), through the same encrypted connection, when they change and every 30 seconds. When an
 agent works in a tab, the tab joins a Chrome tab group named "OpenBot", unless it is in another group. When an agent acts on a site for the
@@ -2954,6 +2962,14 @@ token only to Cursor (`api2.cursor.sh`, or `CURSOR_API_ENDPOINT` when you set it
 the same usage request that the CLI sends. The request contains no conversation, file, or model
 data. OpenBot does not store, log, or send the token or the usage to its maintainer.
 
+An OpenCode account after the first is an OpenCode Go key that you type under Providers › OpenCode ›
+Add account. OpenBot keeps the key encrypted on the OpenBot computer, in the same file as the other
+provider API keys, and deletes it when you remove the account. For a joined server, the key goes to
+that server's host over the encrypted Team channel and is kept there. To check the key and to read
+the Go quota of that account, OpenBot sends it to `opencode.ai/zen/go/v1/usage`, as for the saved
+OpenCode Go key. The OpenCode processes of the agents on that account get the key in their OpenCode
+configuration. OpenBot does not log the key or send it to its maintainer.
+
 A Cursor account after the first is a Cursor API key that you type under Providers › Cursor › Add
 account. OpenBot keeps the key encrypted on the OpenBot computer, in the same file as the other
 provider API keys, and deletes it when you remove the account. For a joined server, the key goes to
@@ -3338,9 +3354,11 @@ happened, such as "Finished working.". The host seals the notification with keys
 secret, as it seals a Live Activity update, and sends it to the OpenBot account service with the
 account session of the phone. The account service sends nothing when that session has ended, when
 the device signed out, or when the membership was removed. Otherwise it sends the notification to
-Apple with "OpenBot" as its only text. The account service receives only the push token, the session
-ID, the sealed bytes, the sound name, and the time. Apple receives the same values without the
-session ID. They cannot read the agent name or the text. The account service stores nothing from these requests and does not log them. Apple can
+Apple with "OpenBot" as its title and a fixed sentence in the language of the app, such as "You
+have a new notification. Open OpenBot to see it.", as its text. The account service receives only
+the push token, the session ID, the sealed bytes, that sentence, the sound name, and the time. Apple
+receives the same values without the session ID. They cannot read the agent name or the text. The
+sentence shows the language of the app to them. The account service stores nothing from these requests and does not log them. Apple can
 keep its own delivery logs under its own policy.
 
 On iPhone, the notification extension uses keys in the App Group to open each notification.
@@ -3357,10 +3375,14 @@ Sign-out and session expiry delete the previews. Removing a server deletes its p
 
 If the extension cannot open the notification, iOS shows the app name and a message that the
 app supplied, such as "You have a new notification. Open OpenBot to see it." Apple, the account
-service and a host without the phone's keys cannot supply their own message. A host with the
-keys can send text only under its own server name. To show the fixed message before the first
-unlock after a restart, the extension keeps a copy without file protection. That copy contains
-only the fixed message. Sign-out deletes it.
+service and a host without the phone's keys cannot supply their own message. The phone shows the
+message that came with the notification only in two cases: it has lost both its keys and that
+message, or iOS stops the extension before it changes the notification. A host can send a
+notification only to a phone that gave it a push token. The phone gives the token only together
+with its keys, so such a host can already show its own text with the keys. A host with the keys can
+send text only under its own server name. To show the fixed message before the first unlock after a
+restart, the extension keeps a copy without file protection. That copy contains only the fixed
+message. Sign-out deletes it.
 
 The phone records the time and reason for each failure, for example a locked keys file. It
 also records the number of server keys. The app moves these details into the local support

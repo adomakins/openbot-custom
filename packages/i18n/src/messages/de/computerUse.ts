@@ -20,6 +20,17 @@ export const messages = {
   "computerUse.unavailable.title": "Computersteuerung ist noch nicht verfügbar",
   "computerUse.permissions.title": "Systemberechtigungen",
   "computerUse.permissions.description": "macOS verwaltet die Berechtigungen.",
+  "computerUse.sharedChrome.title": "Geteilte Chrome-Tabs im Desktopchat",
+  "computerUse.sharedChrome.description":
+    "Ausgewählte Agenten sehen Titel und URLs von bis zu 50 Tabs und können im Hauptchat und in Threads angemeldete Seiten steuern. Seitendaten gehen an das Modell. Der Zugriff bleibt bis zum Ausschalten aktiv. Browserprofile haben einen eigenen Schalter.",
+  "computerUse.sharedChrome.ready":
+    "Chrome ist verbunden. Bitte im Chat darum, einen offenen Tab zu nutzen. Chrome fragt weiterhin nach Websitefreigaben.",
+  "computerUse.sharedChrome.offline":
+    "Melde dich in der OpenBot-Erweiterung für Chrome als Eigentümer dieses Servers an und aktiviere die Tabfreigabe. Du brauchst keinen Kopplungscode.",
+  "computerUse.sharedChrome.multiple":
+    "Mehrere Chrome-Sitzungen teilen Tabs. Lass die Freigabe nur in einer Sitzung aktiv.",
+  "computerUse.sharedChrome.owner": "Melde dich als Eigentümer des lokalen Servers an, um Agenten auszuwählen.",
+  "computerUse.sharedChrome.private": "Der Zugriff ist gesperrt, solange andere die Chats dieses Agenten sehen können.",
   "computerUse.browserProfileAccess.title": "Angemeldete Browserprofile verwenden",
   "computerUse.browserProfileAccess.description":
     "Alle Agenten mit Computerzugriff auf diesem Gerät können über Remote-Debugging auf deine Konten in Chrome und anderen unterstützten Browsern zugreifen. Eine Änderung startet den Computerzugriff neu.",

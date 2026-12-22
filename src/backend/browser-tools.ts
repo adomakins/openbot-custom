@@ -634,6 +634,26 @@ export type BrowserToolArguments<Name extends BrowserToolCall["tool"]> = Extract
   { tool: Name }
 >["args"];
 
+const extensionTarget = z.strictObject({
+  kind: z.literal("ref"),
+  ref: identifier.regex(/^e[1-9]\d*$/u),
+  revision: revision.positive(),
+});
+const extensionClick = z.strictObject({ tabId, ...clickFields, target: extensionTarget, snapshot: actionSnapshot });
+const extensionType = z.strictObject({ tabId, ...typeFields, target: extensionTarget, snapshot: actionSnapshot });
+
+export function parseChromeToolCall(tool: string, value: unknown): BrowserToolCall {
+  if (tool === "click") {
+    const parsed = extensionClick.safeParse(value);
+    if (parsed.success) return { tool, args: parsed.data };
+  }
+  if (tool === "type") {
+    const parsed = extensionType.safeParse(value);
+    if (parsed.success) return { tool, args: parsed.data };
+  }
+  return parseBrowserToolCall(tool, value);
+}
+
 export function parseBrowserToolCall(tool: string, value: unknown): BrowserToolCall {
   const definition = BROWSER_TOOL_DEFINITIONS.find((candidate) => candidate.name === tool);
   if (!definition) throw new Error(`Unknown browser tool: ${tool}`);

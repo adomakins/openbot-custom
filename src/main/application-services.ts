@@ -59,6 +59,7 @@ import type { LiveActivityRelayPush } from "@openbot/contracts/live-activity-rel
 import { decodeMcpLinkResult } from "@openbot/contracts/openbot-mcp";
 import { OUTLOOK_MCP_PLUGINS } from "@openbot/contracts/outlook-mcp";
 import { isValidSemver } from "@openbot/contracts/release-version";
+import { isDynamicRecord } from "@openbot/contracts/runtime-values";
 import { AGENT_TASKS_ROUTES } from "@openbot/contracts/team-protocol/agent-tasks-v1";
 import { AGENT_THREAD_FILES_ROUTES } from "@openbot/contracts/team-protocol/agent-thread-files-v1";
 import { CHANNEL_ROUTES } from "@openbot/contracts/team-protocol/channels-v1";
@@ -96,6 +97,7 @@ import {
 } from "electron";
 import { toAgentRemovalFailed } from "../backend/agent/agent-removal";
 import { pasteCodeLoginSupported } from "../backend/agent/cli-code-login";
+import { DesktopChrome } from "../backend/agent/desktop-chrome";
 import { toHostedSiteOperationFailed } from "../backend/agent/hosted-site-coordinator";
 import { toMcpGatewayFailed } from "../backend/agent/mcp-gateway";
 import { ProviderAccountStore } from "../backend/agent/provider-account-store";
@@ -500,6 +502,7 @@ import { managedProtonPassCli } from "./password-managers/proton-pass-cli-instal
 import { ProtonPassDriver, protonPassRecordSchema } from "./password-managers/proton-pass-driver";
 import { PluginCatalogService } from "./plugin-catalog-service";
 import { PointerForwardingGate } from "./pointer-forwarding-gate";
+import { PreferenceStore } from "./preference-file";
 import { ProcessLauncher } from "./process-launcher";
 import { PromptCacheTtlPreferenceStore } from "./prompt-cache-ttl-preference-store";
 import {
@@ -1841,6 +1844,22 @@ export async function createApplicationServices({
   const browserEgress = new BrowserEgressHost(teamWebRtcBridge);
   teardown.push(TEARDOWN_ORDER.browserEgress, "the computer proxies of members", () => browserEgress.dispose());
   const clientBrowser = new ClientBrowserHub();
+  const chromeAccess = new PreferenceStore<{ memberId: string; accountId: string; agents: string[] }>({
+    path: join(app.getPath("userData"), "openbot-desktop-chrome-v1.json"),
+    defaultValue: { memberId: "", accountId: "", agents: [] },
+    decode: (value) => {
+      if (
+        !isDynamicRecord(value) ||
+        value.version !== 1 ||
+        typeof value.memberId !== "string" ||
+        typeof value.accountId !== "string" ||
+        !Array.isArray(value.agents) ||
+        !value.agents.every((id) => typeof id === "string")
+      )
+        return null;
+      return { memberId: value.memberId, accountId: value.accountId, agents: value.agents };
+    },
+  });
   teardown.push(TEARDOWN_ORDER.clientBrowser, "the shared Chrome tabs of members", () => clientBrowser.dispose());
   const clientComputer = new ClientComputerHub(
     undefined,
@@ -2136,6 +2155,7 @@ export async function createApplicationServices({
       memoryReview.load(),
       skillLearning.load(),
       serverAudit.load(),
+      chromeAccess.load(),
       mcpServerOwners.load(),
       serverTimezone.load(),
       hostSignalHome.load(),
@@ -2988,6 +3008,44 @@ export async function createApplicationServices({
     browserProfiles: () => agentBrowserProfiles,
     agentFolders: () => agentFolders,
     clientBrowser,
+    desktopChrome: new DesktopChrome({
+      browser: clientBrowser,
+      owner: () => {
+        const state = centralAuth.getState();
+        if (state.status !== "signed_in") return null;
+        const id = teamStore.getOwnerMemberId();
+        return id &&
+          teamStore.getMemberAccountId(id) === state.user.id &&
+          host.personRole(id) === "owner" &&
+          host.conversationSender()?.id === id
+          ? id
+          : null;
+      },
+      agents: () => service.listAgents(),
+      eligible: (memberId, agentId) => host.agentChatSoleViewer(memberId, agentId),
+      enabled: (memberId, agentId) => {
+        const current = chromeAccess.get();
+        return (
+          current.memberId === memberId &&
+          current.accountId === teamStore.getMemberAccountId(memberId) &&
+          current.agents.includes(agentId)
+        );
+      },
+      save: (memberId, agentId, enabled) => {
+        const accountId = teamStore.getMemberAccountId(memberId);
+        if (!accountId) return Effect.fail({ cause: new Error("Missing Chrome owner.") });
+        return chromeAccess
+          .update((current) => {
+            const agents = new Set(
+              current.memberId === memberId && current.accountId === accountId ? current.agents : [],
+            );
+            if (enabled) agents.add(agentId);
+            else agents.delete(agentId);
+            return { memberId, accountId, agents: [...agents] };
+          })
+          .pipe(Effect.asVoid);
+      },
+    }),
     clientComputer,
     crm: () => crmHandle,
     email: () => emailHandle,
@@ -2997,6 +3055,7 @@ export async function createApplicationServices({
     },
     crmAgentVisibleToMembers: (agentId) => host.agentVisibleToMembers(agentId),
     personCanAdminister: (personId) => host.personCanAdminister(personId),
+    personRole: (personId) => host.personRole(personId),
     mcpServerOwners: {
       added: (mcpServerId, personId) =>
         mcpSignInSharedWithOthers(service.listMcpServers(), mcpServerId, (id) => mcpServerOwners.addedBy(id, personId))
@@ -4869,6 +4928,7 @@ export async function createApplicationServices({
   };
   const hostLiveAuthChanged = (state: CentralAuthState) => {
     const signedIn = state.status === "signed_in";
+    if (!signedIn) service.desktopChrome?.clear();
     const restart = signedIn !== hostLiveSignedIn;
     hostLiveSignedIn = signedIn;
     refreshHostLive(restart);

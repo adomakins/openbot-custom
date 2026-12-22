@@ -20,6 +20,16 @@ export const messages = {
   "computerUse.unavailable.title": "Sterowanie komputerem nie jest jeszcze dostępne",
   "computerUse.permissions.title": "Uprawnienia systemowe",
   "computerUse.permissions.description": "Uprawnieniami zarządza macOS.",
+  "computerUse.sharedChrome.title": "Udostępnione karty Chrome w czacie na komputerze",
+  "computerUse.sharedChrome.description":
+    "Wybrani agenci widzą tytuły i adresy do 50 kart i mogą sterować stronami z aktywną sesją z czatu głównego i wątków. Dane stron trafiają do modelu. Dostęp trwa do wyłączenia. Profile przeglądarki mają osobne ustawienie.",
+  "computerUse.sharedChrome.ready":
+    "Chrome jest połączony. Poproś w czacie o użycie otwartej karty. Chrome nadal pyta o zgodę na dostęp do witryn.",
+  "computerUse.sharedChrome.offline":
+    "W rozszerzeniu OpenBot w Chrome zaloguj się na ten serwer jako właściciel i włącz udostępnianie kart. Kod parowania nie jest potrzebny.",
+  "computerUse.sharedChrome.multiple": "Karty udostępnia kilka sesji Chrome. Zostaw udostępnianie tylko w jednej.",
+  "computerUse.sharedChrome.owner": "Zaloguj się jako właściciel lokalnego serwera, aby wybrać agentów.",
+  "computerUse.sharedChrome.private": "Dostęp jest zablokowany, gdy inni widzą czaty tego agenta.",
   "computerUse.browserProfileAccess.title": "Używaj zalogowanych profili przeglądarki",
   "computerUse.browserProfileAccess.description":
     "Wszyscy agenci z dostępem do tego komputera mogą korzystać ze zdalnego debugowania, aby uzyskać dostęp do Twoich kont w Chrome i innych obsługiwanych przeglądarkach. Zmiana ustawienia ponownie uruchamia funkcję obsługi komputera.",
