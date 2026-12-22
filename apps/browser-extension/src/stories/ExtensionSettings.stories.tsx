@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
-import { SITES_KEY } from "../client-browser-messages";
+import { SHARING_ENABLED_KEY, SITES_KEY } from "../client-browser-messages";
 import { SettingsScreen } from "../SettingsScreen";
 import { PanelFrame } from "./story-frame";
 import { installStoryChrome } from "./story-server";
@@ -19,17 +19,25 @@ const SITES = {
   "https://www.a-very-long-subdomain-name.example-shop.co.uk": "always",
 };
 
-function Settings(props: { linked: boolean; canShare?: boolean; sites?: boolean }) {
+function Settings(props: { linked: boolean; canShare?: boolean; sites?: boolean; oneTab?: boolean }) {
   installStoryChrome({
+    [SHARING_ENABLED_KEY]: !props.oneTab,
     "openbot.analytics.v1": { enabled: props.linked, at: 0 },
     ...(props.sites === false ? {} : { [SITES_KEY]: SITES }),
   });
   return (
     <PanelFrame>
-      <SettingsScreen canShare={props.canShare ?? true} onBack={() => undefined} onAnalyticsChanged={() => undefined} />
+      <SettingsScreen
+        desktopTabOnline
+        canShare={props.canShare ?? true}
+        onBack={() => undefined}
+        onAnalyticsChanged={() => undefined}
+      />
     </PanelFrame>
   );
 }
+
+export const DesktopTabSetup: Story = { render: () => <Settings linked oneTab /> };
 
 export const AnalyticsLinked: Story = { render: () => <Settings linked /> };
 

@@ -299,6 +299,7 @@ try {
   logger.warn("Could not read the system certificate store; Node uses its bundled roots only:", toLogValue(error));
 }
 
+const customMac = process.platform === "darwin" && app.isPackaged && app.getName() === "OpenBot Custom";
 const commandLineUserDataDirectory = app.commandLine.getSwitchValue("user-data-dir").trim();
 const developmentProfile = !app.isPackaged ? readDevelopmentProfile(process.env.OPENBOT_DEV_PROFILE) : null;
 const developmentRemoteRole =
@@ -349,6 +350,8 @@ if (configureLinuxPasswordStore()) {
 }
 if (commandLineUserDataDirectory) {
   app.setPath("userData", resolve(commandLineUserDataDirectory));
+} else if (customMac) {
+  app.setPath("userData", join(app.getPath("appData"), "OpenBot Custom"));
 } else if (!app.isPackaged) {
   app.commandLine.appendSwitch("disable-http-cache");
   app.setPath(
@@ -362,7 +365,7 @@ if (commandLineUserDataDirectory) {
     ),
   );
 }
-app.setName("OpenBot");
+if (!customMac) app.setName("OpenBot");
 const systemTimezone =
   serverMode || hostedServer || localServerChild
     ? applyServerTimezone(join(app.getPath("userData"), SERVER_TIMEZONE_PREFERENCE_FILE), process.env)
@@ -399,6 +402,7 @@ if (
 if (
   process.platform === "darwin" &&
   app.isPackaged &&
+  !customMac &&
   !(serverMode || hostedServer || localServerChildEnvironment) &&
   Effect.runSync(
     shipItInstallInProgress({
@@ -1031,6 +1035,7 @@ function registerIpcHandlers({
     }),
     ...browserDockIpcHandlers({ browserDock }),
     ...computerUseIpcHandlers({
+      desktopTab: (input) => runCauseEffect(service.desktopTab(input, host.conversationSender())),
       cuaDriver,
       mainRendererIds: () => agentDock.mainRendererIds,
       hasScreenRecordingAccess: () =>
@@ -1425,7 +1430,7 @@ async function presentApplication(): Promise<void> {
       executablePath: process.execPath,
     }),
   );
-  if ((process.platform === "darwin" || process.platform === "win32") && app.isPackaged) {
+  if (!customMac && (process.platform === "darwin" || process.platform === "win32") && app.isPackaged) {
     if (!app.setAsDefaultProtocolClient("openbot")) {
       logger.warn("Unable to register the openbot:// scheme. Invitation links will not open OpenBot.");
     }

@@ -57,6 +57,7 @@ import { AGENT_THREAD_READS_CAPABILITY } from "./agent-thread-reads-v1";
 import { AGENT_THREAD_REPLIES_CAPABILITY } from "./agent-thread-replies-v1";
 import { AGENT_THREAD_REQUESTS_EVENTS_CAPABILITY } from "./agent-thread-requests-events-v1";
 import { AGENT_THREAD_REQUESTS_CAPABILITY } from "./agent-thread-requests-v1";
+import { AGENT_THREAD_RUNTIME_CAPABILITY } from "./agent-thread-runtime-v1";
 import { AGENT_THREAD_UNREAD_CAPABILITY } from "./agent-thread-unread-v1";
 import { AGENT_THREADS_CAPABILITY } from "./agent-threads-v1";
 import { AGENT_TURN_RETRY_CAPABILITY } from "./agent-turn-retry-v1";
@@ -479,6 +480,7 @@ export {
   AGENT_THREAD_READS_CAPABILITY,
   AGENT_THREAD_REPLIES_CAPABILITY,
   AGENT_THREAD_REQUESTS_CAPABILITY,
+  AGENT_THREAD_RUNTIME_CAPABILITY,
   AGENT_THREADS_CAPABILITY,
   AGENT_TURN_RETRY_CAPABILITY,
   AGENT_UPDATE_CAPABILITY,
@@ -1179,6 +1181,7 @@ const TEAM_CAPABILITY_REGISTRY = [
   [DASHBOARD_SPARKLINE_CAPABILITY, V10],
   [DASHBOARD_REFRESH_CAPABILITY, V10],
   [ROUTINE_END_TIMES_CAPABILITY, V10],
+  [AGENT_THREAD_RUNTIME_CAPABILITY, V10],
 ] as const satisfies readonly (readonly [string, TeamCapabilityPlacement])[];
 
 export const TEAM_CURRENT_CAPABILITIES = TEAM_CAPABILITY_REGISTRY.map(([capability]) => capability);

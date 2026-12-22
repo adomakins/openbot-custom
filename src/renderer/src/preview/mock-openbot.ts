@@ -1799,6 +1799,7 @@ export function createMockOpenBot(options: MockOpenBotOptions = {}): MockOpenBot
       onExit: () => () => undefined,
     },
     computerUse: {
+      desktopTab: async () => ({ state: "idle" }),
       getState: async () => computerUseState(),
       setBrowserProfileAccess: async (enabled) => {
         browserProfileAccess = enabled;
@@ -4030,6 +4031,7 @@ export function createMockOpenBot(options: MockOpenBotOptions = {}): MockOpenBot
       },
       startTask: async (input) => {
         const task = createTask(input.agentId, input.text);
+        if (input.runtime) Object.assign(task, { runtime: input.runtime, actualRuntime: input.runtime });
         nameTaskLater(task, input.text);
         runTaskTurn(task, input.text);
         return clone(task);
@@ -4119,6 +4121,13 @@ export function createMockOpenBot(options: MockOpenBotOptions = {}): MockOpenBot
       reopenTask: async (input) => {
         const task = findTask(input.agentId, input.taskId);
         Object.assign(task, { state: "idle", closedAt: null, updatedAt: new Date().toISOString() });
+        emitTasks(input.agentId);
+      },
+      setTaskRuntime: async (input) => {
+        const task = findTask(input.agentId, input.taskId);
+        if (input.runtime) task.runtime = input.runtime;
+        else delete task.runtime;
+        delete task.actualRuntime;
         emitTasks(input.agentId);
       },
       renameTask: async (input) => {

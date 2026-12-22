@@ -30,6 +30,8 @@ export const messages = {
   "usage.knownTokens": "โทเค็นที่ทราบ ไม่รวมการอ่านแคช",
   "usage.cacheHitRate.summary": "อัตราการพบในแคช {rate}",
   "usage.missingUsage": "บางรอบของ {providers} ไม่มีข้อมูลโทเค็น ยอดรวมเหล่านี้ไม่รวมรอบดังกล่าว",
+  "usage.partial":
+    "ข้อมูลไม่ครบ: {missingUsage} รอบที่ไม่มีข้อมูลการใช้งาน, {incomplete} รายการที่ไม่สมบูรณ์, {unpriced} รายการที่ไม่มีค่าใช้จ่ายโดยประมาณ",
   "usage.provider.shareOfCost": "{share} ของค่าใช้จ่ายที่ทราบ",
   "usage.provider.shareOfTokens": "{share} ของโทเค็นที่ทราบ",
   "usage.dailyCost": "ค่าใช้จ่ายรายวัน",

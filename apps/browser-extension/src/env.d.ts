@@ -7,6 +7,7 @@ interface ImportMetaEnv {
 
 declare const __OPENBOT_X_NOTES__: boolean;
 
+declare var openbotDesktop: { nonce: string; refs: Map<string, WeakRef<HTMLDetailsElement>>; next: number } | undefined;
 declare var openbotRefs: Map<string, WeakRef<Element>> | undefined;
 declare var openbotOverlayHost: HTMLElement | undefined;
 declare var openbotControlQueue: string[] | undefined;

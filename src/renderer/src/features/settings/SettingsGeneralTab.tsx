@@ -120,6 +120,15 @@ export function SettingsGeneralTab(props: SettingsGeneralTabProps) {
                 />
               </ItemActions>
             </Item>
+            <Show when={props.platform === "darwin"}>
+              <SwitchField
+                data-settings-row="sidebar.threads.automatic"
+                checked={layout.showActiveThreads()}
+                onChange={layout.setShowActiveThreads}
+                label={i18n.t("sidebar.threads.automatic")}
+                description={i18n.t("sidebar.threads.description")}
+              />
+            </Show>
             <SwitchField
               data-settings-row="settings.showAgentSteps.title"
               checked={props.value.showAgentSteps}

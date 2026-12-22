@@ -2,6 +2,27 @@ import type { PartialTranslation } from "../../message";
 import type { messages as source } from "../en/composer";
 
 export const messages = {
+  "composer.desktopTab.title": "Użyj jednej karty Chrome",
+  "composer.desktopTab.setup":
+    "W rozszerzeniu Custom na tym komputerze wyłącz udostępnianie kart. W wolnym czacie głównym wpisz prośbę i wybierz +, a potem Użyj jednej karty Chrome.",
+  "composer.desktopTab.pair":
+    "Wybierz kartę HTTPS w Chrome. W ustawieniach rozszerzenia Custom wyłącz udostępnianie kart i wpisz kod w ciągu dwóch minut. Sprawdź i zatwierdź kartę.",
+  "composer.desktopTab.wait": "Czekam na Chrome",
+  "composer.desktopTab.ready":
+    "Zatwierdzono jedną kartę. Wyślij tę wiadomość, aby agent mógł odczytać tekst strony, przewijać i rozwijać szczegóły tylko w tej turze. Tekst trafi do modelu. Nie zamykaj ustawień rozszerzenia.",
+  "composer.desktopTab.active": "Dostęp do Chrome dla tej prośby",
+  "composer.desktopTab.stop": "Cofnij dostęp",
+  "composer.desktopTab.failed":
+    "Brak połączenia z kartą. Zacznij ponownie z samym tekstem w wolnym czacie głównym i aktualnym rozszerzeniem Custom.",
+  "composer.desktopTab.busy": "Jedna prośba oczekuje lub jest aktywna.",
+  "composer.desktopTab.idle": "Brak oczekujących próśb i dostępu.",
+  "composer.desktopTab.code": "Wpisz 12 cyfr wyłącznie z czatu na komputerze.",
+  "composer.desktopTab.connect": "Sprawdź kartę",
+  "composer.desktopTab.approve":
+    "Czy agent {agent} może odczytać tekst z tej karty, przewijać i rozwijać szczegóły dla jednej prośby? Tekst trafi do modelu.",
+  "composer.desktopTab.panel":
+    "Wyślij wiadomość w czacie na komputerze. Pozostaw panel i kartę otwarte, aby zatwierdzać dostęp.",
+  "composer.desktopTab.ended": "Dostęp zakończony lub niedostępny. Użyj nowego kodu i strony HTTPS.",
   "composer.queueEdit.body": "Edytujesz wiadomość z kolejki. Zapisz lub anuluj edycję, aby mogła zostać wysłana.",
   "composer.queueEdit.cancel": "Anuluj edycję",
   "composer.feedbackFix.body":

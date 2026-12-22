@@ -6,6 +6,8 @@ import type {
   AgentTasksSnapshot,
   ArchivedAgentTasksCursor,
   ConversationSnapshot,
+  SetTaskRuntimeInput,
+  ThreadRuntime,
 } from "@openbot/contracts/ipc";
 import type { AgentThreadRequests } from "@openbot/contracts/team-protocol/agent-thread-requests-v1";
 import type { AppTextKey } from "@openbot/i18n";
@@ -101,6 +103,7 @@ export interface AgentTasksOptions {
   routineCards: () => boolean;
   readable: () => boolean;
   branchable: () => boolean;
+  supportsRuntime?: () => boolean;
   filesAccepted: () => boolean;
   repliable: () => boolean;
   messageDeletable: () => boolean;
@@ -773,14 +776,16 @@ export function createAgentTasks(options: AgentTasksOptions) {
     agentId: string,
     text: string,
     attachmentDraftIds: string[] = [],
+    runtime?: ThreadRuntime,
   ): Promise<AgentTask | null> {
-    const start = startIds([agentId, text, attachmentDraftIds]);
+    const start = startIds([agentId, text, attachmentDraftIds, runtime]);
     const task = await runAction(
       () =>
         port().startTask({
           agentId,
           text,
           ...(attachmentDraftIds.length ? { attachmentDraftIds } : {}),
+          ...(runtime ? { runtime } : {}),
           clientMessageId: start.id,
         }),
       "conversation.threads.error.start",
@@ -897,6 +902,13 @@ export function createAgentTasks(options: AgentTasksOptions) {
       "conversation.threads.error.restore",
     );
     return done !== null;
+  }
+
+  async function setTaskRuntime(input: SetTaskRuntimeInput) {
+    const update = port().setTaskRuntime;
+    if (!update || !options.supportsRuntime?.()) return;
+    const result = await runAction(() => update(input), "error.agent.modelUnavailable");
+    if (result !== null && scopeIsCurrent()) reloadTasks(input.agentId);
   }
 
   async function renameTask(agentId: string, taskId: string, title: string): Promise<boolean> {
@@ -1096,6 +1108,8 @@ export function createAgentTasks(options: AgentTasksOptions) {
     reorderQueue,
     closeTask,
     reopenTask,
+    supportsRuntime: () => options.supportsRuntime?.() === true && !!port().setTaskRuntime,
+    setTaskRuntime,
     renameTask,
     deleteTask,
     canDeleteMessage,

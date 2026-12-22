@@ -1,5 +1,6 @@
 import { FEEDBACK_CHECK_CAPABILITY } from "@openbot/contracts/feedback";
 import type { ConversationMessage, ConversationSnapshot } from "@openbot/contracts/ipc";
+import { isAgentTask } from "@openbot/contracts/ipc";
 import { guardedDecoder } from "@openbot/contracts/ipc-decoding";
 import { AGENT_ARCHIVED_THREADS_CAPABILITY } from "@openbot/contracts/team-protocol/agent-archived-threads-v1";
 import { AGENT_QUEUE_TASK_CAPABILITY } from "@openbot/contracts/team-protocol/agent-queue-task-v1";
@@ -24,6 +25,10 @@ import {
   isAgentThreadRequests,
   withAgentThreadRequests,
 } from "@openbot/contracts/team-protocol/agent-thread-requests-v1";
+import {
+  AGENT_THREAD_RUNTIME_CAPABILITY,
+  AGENT_THREAD_RUNTIME_ROUTES,
+} from "@openbot/contracts/team-protocol/agent-thread-runtime-v1";
 import { AGENT_THREADS_CAPABILITY } from "@openbot/contracts/team-protocol/agent-threads-v1";
 import { MESSAGE_DELETE_CAPABILITY, MESSAGE_DELETE_ROUTES } from "@openbot/contracts/team-protocol/message-delete-v1";
 import { MESSAGE_PINS_CAPABILITY } from "@openbot/contracts/team-protocol/message-pins-v1";
@@ -136,7 +141,19 @@ function webAgentTasksPort(
           Effect.map((part) => ({ ...part, conversation: withoutPreviewUrls(part.conversation) })),
         ),
       ),
-    startTask: (input) => run((host) => startAgentTask(host, input)),
+    setTaskRuntime: async (input) => {
+      await request()("POST", AGENT_THREAD_RUNTIME_ROUTES.set, () => undefined, {
+        ...input,
+        runtime: input.runtime ? { ...input.runtime } : null,
+      });
+    },
+    startTask: (input) =>
+      input.runtime
+        ? request()("POST", AGENT_THREAD_RUNTIME_ROUTES.start, guardedDecoder(isAgentTask, "thread"), {
+            ...input,
+            runtime: { ...input.runtime },
+          })
+        : run((host) => startAgentTask(host, input)),
     sendToTask: (input) => run((host) => sendAgentTaskMessage(host, input)),
     stopRoutineRun: (input) => run((host) => stopRoutineRun(host, input)),
     stopTask: (input) => run((host) => agentTaskControl(host, "stop", input)),
@@ -179,6 +196,7 @@ export function createWebAgentThreads(options: {
     editable: () => workspace.state.capabilities.includes(AGENT_THREADS_CAPABILITY),
     readable: () => workspace.state.capabilities.includes(AGENT_THREAD_READS_CAPABILITY),
     branchable,
+    supportsRuntime: () => workspace.state.capabilities.includes(AGENT_THREAD_RUNTIME_CAPABILITY),
     filesAccepted: () => workspace.state.capabilities.includes(AGENT_THREAD_FILES_CAPABILITY),
     repliable: () => workspace.state.capabilities.includes(AGENT_THREAD_REPLIES_CAPABILITY),
     messageDeletable: () => workspace.state.capabilities.includes(MESSAGE_DELETE_CAPABILITY),

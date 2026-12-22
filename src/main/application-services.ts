@@ -1326,6 +1326,8 @@ export async function createApplicationServices({
   quitting,
 }: ApplicationServiceContext): Promise<ApplicationServices> {
   performance.mark("openbot:services.start");
+  const customMac = process.platform === "darwin" && app.isPackaged && app.getName() === "OpenBot Custom";
+  const workspaceRoot = join(homedir(), customMac ? "OpenBot Custom" : "OpenBot");
   teardown.push(
     TEARDOWN_ORDER.providerLog,
     "the provider log",
@@ -1675,6 +1677,7 @@ export async function createApplicationServices({
       : new DefaultServer({
           userData: app.getPath("userData"),
           home: homedir(),
+          workspaceRoot,
           serverFiles: [
             SIDEBAR_LAYOUT_FILE,
             LIBRARY_FOLDERS_FILE,
@@ -1718,7 +1721,7 @@ export async function createApplicationServices({
         : checkDatabaseIntegrityOffMainThread(databasePath, usesDatabaseHostCheck),
     ),
     () => agentDefaults.get(),
-    defaultServerDeleted ? join(workspaceData, "workspace") : localServerChild?.agentRoot,
+    defaultServerDeleted ? join(workspaceData, "workspace") : (localServerChild?.agentRoot ?? workspaceRoot),
     () => hostAgentLimitPreference.agentLimit(),
   );
   const hostAgentLimit = hostAgentLimitSetting(hostAgentLimitPreference, () => store.agentCount());
@@ -2216,7 +2219,7 @@ export async function createApplicationServices({
     localServerChild?.runtimeRoot ??
     providerRuntimeRoot({
       appData: app.getPath("appData"),
-      userDataOverride: app.commandLine.getSwitchValue("user-data-dir"),
+      userDataOverride: customMac ? app.getPath("userData") : app.commandLine.getSwitchValue("user-data-dir"),
     });
   const providerDownloads = join(app.getPath("userData"), "provider-runtimes", ".downloads");
   const hermesInstaller = new HermesInstaller({
@@ -2587,7 +2590,11 @@ export async function createApplicationServices({
     ),
     stateDirectory: join(app.getPath("userData"), "cua-driver-home"),
     supported: isSupportedCuaDriverTarget(process.platform, process.arch),
-    hostBundleId: app.isPackaged ? PACKAGED_BUNDLE_IDENTIFIER : DEVELOPMENT_BUNDLE_IDENTIFIER,
+    hostBundleId: customMac
+      ? "app.openbot.custom.desktop"
+      : app.isPackaged
+        ? PACKAGED_BUNDLE_IDENTIFIER
+        : DEVELOPMENT_BUNDLE_IDENTIFIER,
     platform: process.platform,
     drawsCursor: cuaDriverDrawsCursor,
     onDiagnostic: (message) => {
@@ -5290,7 +5297,7 @@ export async function createApplicationServices({
           },
           registryPath: join(app.getPath("userData"), LOCAL_SERVERS_FILE),
           userDataRoot: join(app.getPath("userData"), "local-servers"),
-          agentRoot: join(homedir(), "OpenBot", "Servers"),
+          agentRoot: join(workspaceRoot, "Servers"),
           runtimeRoot: providerRuntimesRoot,
           cipher: safeStorageCipher("error.app.macSecureStorageUnavailable"),
           remoteServers,
@@ -5615,7 +5622,8 @@ export async function createApplicationServices({
   const voiceServer = new VoiceServerService({ preferences: voiceServerPreferences, apiKeys: voiceServerKeys });
   voiceServer.on("settings", forwardVoiceServerSettings);
   const currentVersion = app.getVersion();
-  const updateMetadataAvailable = app.isPackaged && existsSync(join(process.resourcesPath, "app-update.yml"));
+  const updateMetadataAvailable =
+    !customMac && app.isPackaged && existsSync(join(process.resourcesPath, "app-update.yml"));
   const packagedLinux = process.platform === "linux" && app.isPackaged;
   const containerInstaller = packagedLinux && installationMode === "container" && existsSync(CONTAINER_UPDATE_TRIGGER);
   const selfManaged = installationMode === "self" && serverModeEnvironment !== null;

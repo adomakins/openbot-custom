@@ -2,6 +2,7 @@ import {
   CircleDot,
   DropdownMenu,
   File,
+  Globe2,
   MessageCirclePlus,
   MessageCircleQuestionMark,
   Plus,
@@ -19,6 +20,7 @@ export interface ComposerAddMenuProps {
   disabled: boolean;
   attachDisabled?: boolean | undefined;
   onAttach?: (() => void) | undefined;
+  onDesktopTab?: (() => void) | undefined;
   onAskScreen?: (() => void) | undefined;
   onPickSkill?: (() => void) | undefined;
   onTeach?: (() => void) | undefined;
@@ -74,6 +76,14 @@ export function ComposerAddMenu(props: ComposerAddMenuProps) {
                 <File aria-hidden="true" />
                 <span>{t("composer.add.files")}</span>
               </DropdownMenu.Item>
+            </Show>
+            <Show when={props.onDesktopTab} keyed>
+              {(open) => (
+                <DropdownMenu.Item onSelectAfterClose={open}>
+                  <Globe2 aria-hidden="true" />
+                  <span>{t("composer.desktopTab.title")}</span>
+                </DropdownMenu.Item>
+              )}
             </Show>
             <Show when={props.onAskScreen}>
               {(ask) => (

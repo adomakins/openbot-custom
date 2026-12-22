@@ -91,10 +91,18 @@ const turn = (message) => {
     total.outputTokens += usage.output_tokens;
     total.costUSD += ${REQUEST_COST};
   });
+  const reconcile=JSON.stringify(message).includes("final-correction");
+  if(reconcile){
+    const child={type:"assistant",message:{id:"child",type:"message",role:"assistant",model:${JSON.stringify(CLAUDE_MODEL)},
+      content:[{type:"text",text:"Child"}],usage:{input_tokens:7,cache_read_input_tokens:8,cache_creation_input_tokens:9,output_tokens:10}},
+      parent_tool_use_id:"nested",session_id:sessionId,uuid:randomUUID()};
+    write(child);
+    write({...child,uuid:randomUUID()});
+  }
   fs.writeFileSync(file, JSON.stringify(total));
   write({ type: "result", subtype: "success", is_error: false, result: "Done.", session_id: sessionId, uuid: randomUUID(),
     duration_ms: 1, duration_api_ms: 1, num_turns: prompts.length, total_cost_usd: total.costUSD,
-    usage: { input_tokens: 0, output_tokens: 0 }, permission_denials: [],
+    usage: reconcile?{input_tokens:20,cache_read_input_tokens:8000,cache_creation_input_tokens:25,output_tokens:45}:{ input_tokens: 0, output_tokens: 0 }, permission_denials: [],
     modelUsage: { ${JSON.stringify(USAGE_MODEL)}: { ...total, webSearchRequests: 0, contextWindow: 200000, maxOutputTokens: 32000 } } });
 };
 let buffer = "";
@@ -420,6 +428,13 @@ try {
     (all.uncachedInput ?? 0) + (all.cachedInput ?? 0) + (all.cacheCreation ?? 0) + (all.output ?? 0),
     "Analytics count each request once.",
   );
+  await runCauseEffect(agents.sendMessage({ agentId: agent.id, text: "final-correction usage-prompts=7000" }));
+  const final = await waitFor("Claude final usage", () => {
+    const turn = turnsOf(agent.id)[4];
+    return turn ? records(turn)[0] : undefined;
+  });
+  assert.deepEqual(final.tokens, { uncachedInput: 27, cachedInput: 8008, cacheCreation: 34, output: 55 });
+  assert.equal(final.cost, estimateUsageCost("claude", USAGE_MODEL, final.tokens, null).cost);
   report.passed = report.turns.every((turn) => turn.passed);
 } catch (error) {
   report.error = error instanceof Error ? (error.stack ?? error.message) : String(error);

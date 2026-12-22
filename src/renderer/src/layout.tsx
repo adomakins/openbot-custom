@@ -26,6 +26,7 @@ import {
   RAIL_PINS_STORAGE_KEY,
   SERVER_RAIL_WIDTH,
   SERVER_VIEW_STORAGE_KEY,
+  SIDEBAR_ACTIVE_THREADS_STORAGE_KEY,
   SIDEBAR_CHAT_ORDER_STORAGE_KEY,
   USAGE_PACE_STORAGE_KEY,
 } from "./layout-constants";
@@ -83,6 +84,14 @@ function readUsagePaceChoices(): RailPinChoices {
   return readRailChoices(USAGE_PACE_STORAGE_KEY);
 }
 
+function readActiveThreads(): boolean {
+  try {
+    return window.localStorage.getItem(SIDEBAR_ACTIVE_THREADS_STORAGE_KEY) !== "false";
+  } catch {
+    return true;
+  }
+}
+
 function readSidebarChatOrder(): SidebarChatOrder {
   try {
     const saved = window.localStorage.getItem(SIDEBAR_CHAT_ORDER_STORAGE_KEY);
@@ -105,6 +114,7 @@ const Layout = createSimpleContext({
     const [serverView, setServerViewSignal] = createSignal<ServerView>(
       window.localStorage.getItem(SERVER_VIEW_STORAGE_KEY) === "rail" ? "rail" : "menu",
     );
+    const [showActiveThreads, setShowActiveThreadsSignal] = createSignal(readActiveThreads());
     const [sidebarChatOrder, setSidebarChatOrderSignal] = createSignal<SidebarChatOrder>(readSidebarChatOrder());
     const [railPinChoices, setRailPinChoices] = createSignal<RailPinChoices>(readRailPinChoices());
     const railPinned = createMemo(() => {
@@ -152,6 +162,8 @@ const Layout = createSimpleContext({
       if (event.key === null || event.key === RAIL_PINS_STORAGE_KEY) setRailPinChoices(readRailPinChoices());
       if (event.key === null || event.key === RAIL_HIDDEN_STORAGE_KEY) setRailHiddenChoices(readRailHiddenChoices());
       if (event.key === null || event.key === USAGE_PACE_STORAGE_KEY) setUsagePaceChoices(readUsagePaceChoices());
+      if (event.key === null || event.key === SIDEBAR_ACTIVE_THREADS_STORAGE_KEY)
+        setShowActiveThreadsSignal(readActiveThreads());
       if (event.key === null || event.key === SIDEBAR_CHAT_ORDER_STORAGE_KEY)
         setSidebarChatOrderSignal(readSidebarChatOrder());
     }
@@ -174,6 +186,13 @@ const Layout = createSimpleContext({
     function setServerView(view: ServerView): void {
       setServerViewSignal(view);
       window.localStorage.setItem(SERVER_VIEW_STORAGE_KEY, view);
+    }
+
+    function setShowActiveThreads(show: boolean): void {
+      setShowActiveThreadsSignal(show);
+      try {
+        window.localStorage.setItem(SIDEBAR_ACTIVE_THREADS_STORAGE_KEY, String(show));
+      } catch {}
     }
 
     function setSidebarChatOrder(order: SidebarChatOrder): void {
@@ -230,6 +249,8 @@ const Layout = createSimpleContext({
       serverView,
       setServerView,
       serverRailVisible,
+      showActiveThreads,
+      setShowActiveThreads,
       sidebarChatOrder,
       setSidebarChatOrder,
       railPinned,

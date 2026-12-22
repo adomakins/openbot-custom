@@ -78,6 +78,7 @@ export const navItems: ReadonlyArray<SettingsNavItem> = [
     rows: [
       { titleKey: "settings.sendShortcut.title", descriptionKey: "settings.sendShortcut.description" },
       { titleKey: "sidebar.order.title", descriptionKey: "settings.chatOrder.description" },
+      { titleKey: "sidebar.threads.automatic", descriptionKey: "sidebar.threads.description", macOS: true },
       { titleKey: "settings.showAgentSteps.title", descriptionKey: "settings.showAgentSteps.description" },
       { titleKey: "settings.showAcpNotes.title", descriptionKey: "settings.showAcpNotes.description" },
       {
@@ -322,6 +323,7 @@ export const navItems: ReadonlyArray<SettingsNavItem> = [
     icon: MousePointer2,
     group: "settings.sections.group.thisComputer",
     rows: [
+      { titleKey: "composer.desktopTab.title", descriptionKey: "composer.desktopTab.setup" },
       { titleKey: "computerUse.permissions.title", descriptionKey: "computerUse.permissions.description" },
       {
         titleKey: "computerUse.browserProfileAccess.title",

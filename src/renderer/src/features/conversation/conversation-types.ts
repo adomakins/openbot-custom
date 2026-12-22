@@ -28,6 +28,7 @@ import type {
   RoutineFields,
   ServerSummary,
   TeamPresenceSnapshot,
+  ThreadRuntime,
   TurnRetryWait,
   UpdateAgentAdminSettingsInput,
   UpdateAgentInput,
@@ -335,6 +336,8 @@ export interface ConversationMessagePins {
 }
 
 export interface ConversationThreads {
+  draftRuntime?: ThreadRuntime | undefined;
+  setRuntime?: ((task: AgentTask | null, runtime: ThreadRuntime | null) => void) | undefined;
   readOnly?: boolean | undefined;
   onOpenArchived?: (taskId: string, selected: () => boolean) => Promise<boolean>;
   header: ThreadHeaderProps;

@@ -37,6 +37,8 @@ export const messages = {
   "usage.knownTokens": "Известные токены без чтения из кэша",
   "usage.cacheHitRate.summary": "{rate} попаданий в кэш",
   "usage.missingUsage": "Для некоторых ходов с {providers} нет данных о токенах. Эти итоги их не учитывают.",
+  "usage.partial":
+    "Данные неполные: ходов без данных об использовании — {missingUsage}, неполных записей — {incomplete}, записей без оценки стоимости — {unpriced}.",
   "usage.provider.shareOfCost": "{share} от известной стоимости",
   "usage.provider.shareOfTokens": "{share} от известных токенов",
   "usage.dailyCost": "Затраты по дням",

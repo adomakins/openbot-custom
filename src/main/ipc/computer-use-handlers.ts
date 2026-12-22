@@ -1,14 +1,31 @@
+import type { DesktopTabInput, DesktopTabStatus } from "@openbot/contracts/browser-extension";
 import { createOpenBotLogger, toLogValue } from "@openbot/logging";
 import { runCauseEffect } from "../../backend/effect-boundary";
 import type { ComputerUsePermissionHelpWindowController } from "../computer-use-permission-help-window";
 import type { CuaDriverRuntime } from "../cua-driver-runtime";
 import { MAC_PERMISSION_URLS } from "../mac-permission-urls";
+import { parseSendMessage } from "./agent-inputs";
 import { parseMacPermission } from "./app-inputs";
 import { authorizedHandler, eventHandler, handler, type IpcGroupHandlers, payloadHandler } from "./define-ipc-group";
+import { isObject, requireString } from "./validation";
 
 const logger = createOpenBotLogger("computer-use");
 
+function parseDesktopTab(value: unknown): DesktopTabInput {
+  if (!isObject(value)) throw new Error("Invalid desktop tab request.");
+  const { action } = value;
+  if (action === "prepare") {
+    const { agentId, text } = parseSendMessage({ agentId: value.agentId, text: value.text });
+    return { action, agentId, text, threadId: requireString(value.threadId, "threadId") };
+  }
+  if (action === "send") return { action, ticket: requireString(value.ticket, "ticket") };
+  if (action === "status" || action === "revoke")
+    return value.ticket === undefined ? { action } : { action, ticket: requireString(value.ticket, "ticket") };
+  throw new Error("Invalid desktop tab request.");
+}
+
 export interface ComputerUseIpcDependencies {
+  desktopTab: (input: DesktopTabInput) => Promise<DesktopTabStatus>;
   cuaDriver: Pick<CuaDriverRuntime, "state" | "setBrowserProfileAccess">;
   mainRendererIds: () => ReadonlySet<number>;
   hasScreenRecordingAccess: () => boolean;
@@ -20,6 +37,7 @@ export interface ComputerUseIpcDependencies {
 }
 
 export function computerUseIpcHandlers({
+  desktopTab,
   cuaDriver,
   mainRendererIds,
   hasScreenRecordingAccess,
@@ -29,6 +47,18 @@ export function computerUseIpcHandlers({
   const state = () => runCauseEffect(cuaDriver.state());
   return {
     computerUse: {
+      desktopTab: authorizedHandler(
+        (event) => {
+          if (
+            !event.senderFrame ||
+            event.senderFrame !== event.sender.mainFrame ||
+            !mainRendererIds().has(event.sender.id)
+          )
+            throw new Error("Expected the main window.");
+        },
+        parseDesktopTab,
+        (_event, input) => desktopTab(input),
+      ),
       getState: handler(state),
       setBrowserProfileAccess: authorizedHandler(
         (event) => {

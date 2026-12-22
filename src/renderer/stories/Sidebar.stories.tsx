@@ -1,4 +1,4 @@
-import type { ChannelSummary, HiddenAgent, SidebarLayoutSnapshot } from "@openbot/contracts/ipc";
+import type { AgentTask, ChannelSummary, HiddenAgent, SidebarLayoutSnapshot } from "@openbot/contracts/ipc";
 import { Button } from "@openbot/ui";
 import type { AvatarMood } from "@openbot/ui/bloub-avatar";
 import type { ThreadItem } from "@openbot/ui/features/conversation/threads/thread-types";
@@ -18,6 +18,7 @@ import {
 import { createSignal, For, untrack } from "solid-js";
 import { fn } from "storybook/test";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
+import { sidebarAgentThreads } from "../src/features/agent-threads/sidebar-agent-threads";
 import { defaultSidebarLayout } from "../src/features/sidebar/sidebar-sections";
 import { applySidebarLayoutAction } from "../src/preview/mock-sidebar-layout";
 import { requireFixture, STORY_AGENTS, STORY_DIRECT_THREADS, STORY_PRESENCE, STORY_SERVERS } from "./fixtures";
@@ -551,6 +552,134 @@ function storyAgentThreads(threadsByAgent: Record<string, ThreadItem[]> = storyT
 export const AgentThreads: Story = {
   args: { agentThreads: storyAgentThreads(), pinnedItems: pinnedOne },
   decorators: [(Story) => <div style={{ width: "280px", height: "100vh" }}>{Story()}</div>],
+};
+
+function ActiveThreadsSidebar(props: Parameters<typeof Sidebar>[0]) {
+  const [finished, setFinished] = createSignal(false);
+  const [enabled, setEnabled] = createSignal(true);
+  const [selected, setSelected] = createSignal("main");
+  const [hidden, setHidden] = createSignal(new Set(["hidden"]));
+  const time = new Date().toISOString();
+  const task = (id: string, title: string, state: AgentTask["state"], fields: Partial<AgentTask> = {}): AgentTask => ({
+    id,
+    agentId: "chief",
+    threadId: `thread-${id}`,
+    title,
+    state,
+    origin: "agent",
+    outcome: null,
+    activeTurnId: state === "running" ? id : null,
+    progress: null,
+    error: null,
+    queuedMessages: [],
+    createdAt: time,
+    updatedAt: time,
+    closedAt: null,
+    hold: null,
+    ...fields,
+  });
+  const archive = async (_agent: string, id: string) => {
+    setHidden((previous) => new Set(previous).add(id));
+  };
+  const threads = sidebarAgentThreads({
+    showActive: enabled,
+    activeAgentId: () => "chief",
+    openThread: (_agent, id) => setSelected(id),
+    tabs: { hidden, activeId: selected, archive, remove: archive },
+    waits: () => ({
+      prompts: [],
+      takeovers: [],
+      approvals: finished()
+        ? []
+        : [
+            {
+              agentId: "chief",
+              threadId: "thread-budget",
+              turnId: "budget",
+              kind: "command",
+              requestId: 1,
+              command: null,
+              cwd: null,
+              reason: null,
+              grantRoot: null,
+              permissions: null,
+            },
+          ],
+    }),
+    tasks: {
+      available: () => true,
+      editable: () => true,
+      loadTasks: async () => true,
+      unreadCount: (item) => (item.id === "notes" ? 2 : 0),
+      snapshot: (agentId) => ({
+        agentId,
+        limit: 4,
+        tasks:
+          agentId === "chief"
+            ? [
+                task("launch", "Spring launch plan", finished() ? "idle" : "running"),
+                task("budget", "Budget review", finished() ? "idle" : "running"),
+                task("metrics", "Campaign metrics", finished() ? "idle" : "queued"),
+                task("vendors", "Vendor replies", "idle", {
+                  awaitedReplies: finished()
+                    ? []
+                    : [{ messageId: "ask", recipientAgentId: "sales", status: "running" }],
+                }),
+                task("pricing", "Pricing check", "idle", { outcome: finished() ? "completed" : "failed" }),
+                task("notes", "Meeting notes", "idle", { outcome: "completed" }),
+                task("hidden", "Hidden example", "running"),
+                task("archived", "Archived example", "closed"),
+                task("routine", "Unlisted example", "running", { routineThreadOpened: false }),
+              ]
+            : [],
+      }),
+      conversation: (id) =>
+        id !== "launch"
+          ? undefined
+          : {
+              agentId: "chief",
+              threadId: "thread-launch",
+              activeTurnId: id,
+              revision: 2,
+              messages: [
+                {
+                  id: "workers",
+                  turnId: id,
+                  author: "assistant",
+                  text: "",
+                  createdAt: time,
+                  status: "streaming",
+                  subagents: ["draft", "review", "check"].map((worker) => ({
+                    id: worker,
+                    title: "Worker example",
+                    agentType: null,
+                    prompt: null,
+                    steps: [],
+                    error: null,
+                    status: worker === "draft" ? "completed" : "running",
+                    startedAt: time,
+                    endedAt: worker === "draft" ? time : null,
+                  })),
+                },
+              ],
+            },
+    },
+  });
+  return (
+    <div style={{ display: "flex", height: "100vh" }}>
+      <div style={{ width: "280px", "min-width": "128px", resize: "horizontal", overflow: "hidden" }}>
+        <InteractiveSidebar {...props} agentThreads={threads} pinnedItems={[]} people={[]} directThreads={[]} />
+      </div>
+      <div>
+        <Button onClick={() => setFinished(!finished())}>{finished() ? "Restart" : "Finish"}</Button>
+        <Button onClick={() => setEnabled(!enabled())}>{enabled() ? "Disable" : "Enable"}</Button>
+      </div>
+    </div>
+  );
+}
+
+export const ActiveThreads: Story = {
+  render: (props) => <SettledArgs>{() => <ActiveThreadsSidebar {...props} />}</SettledArgs>,
 };
 
 const manyResearchThreads: ThreadItem[] = Array.from({ length: 30 }, (_, index) =>

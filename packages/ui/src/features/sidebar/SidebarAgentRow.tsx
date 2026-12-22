@@ -15,6 +15,7 @@ import { useSidebarScope } from "./sidebar-scope";
 
 export function SidebarAgentRow(rowProps: { agent: AgentProfile; waiting?: boolean; userHidden?: boolean }) {
   const {
+    agentThreadsOpen,
     dragOffset,
     draggedChatId,
     endChatDragging,
@@ -98,7 +99,10 @@ export function SidebarAgentRow(rowProps: { agent: AgentProfile; waiting?: boole
         aria-pressed={props.activeAgentId === rowProps.agent.id ? "true" : "false"}
         data-cuelume-navigate=""
         onClick={(event: MouseEvent) => {
-          if (!sidebarClickIsSuppressed(event)) props.onSelectAgent(rowProps.agent.id);
+          if (sidebarClickIsSuppressed(event)) return;
+          const agentId = rowProps.agent.id;
+          if (threads()) props.onSelectAgent(agentId, agentThreadsOpen(agentId) ? "expanded" : "collapsed");
+          else props.onSelectAgent(agentId);
         }}
       >
         <span class="agent-row-avatar">

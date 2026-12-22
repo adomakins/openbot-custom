@@ -130,6 +130,8 @@ declare namespace chrome {
       status?: string;
       lastAccessed?: number;
       discarded?: boolean;
+      incognito?: boolean;
+      pendingUrl?: string;
     }
     function create(properties: {
       url: string;
@@ -172,7 +174,18 @@ declare namespace chrome {
       addListener(listener: (tabId: number) => void): void;
       removeListener(listener: (tabId: number) => void): void;
     };
-    const onActivated: { addListener(listener: (info: { tabId: number; windowId: number }) => void): void };
+    const onReplaced: {
+      addListener(listener: (added: number, removed: number) => void): void;
+      removeListener(listener: (added: number, removed: number) => void): void;
+    };
+    const onDetached: {
+      addListener(listener: (tabId: number) => void): void;
+      removeListener(listener: (tabId: number) => void): void;
+    };
+    const onActivated: {
+      addListener(listener: (info: { tabId: number; windowId: number }) => void): void;
+      removeListener(listener: (info: { tabId: number; windowId: number }) => void): void;
+    };
     const onCreated: { addListener(listener: (tab: Tab) => void): void };
     const onAttached: {
       addListener(listener: (tabId: number, info: { newWindowId: number; newPosition: number }) => void): void;
@@ -204,7 +217,10 @@ declare namespace chrome {
     type ParamValue = string | number | boolean | null | ParamValue[] | { readonly [key: string]: ParamValue };
     type Params = { readonly [key: string]: ParamValue };
     function sendCommand(target: Debuggee, method: string, params?: Params): Promise<unknown>;
-    const onDetach: { addListener(listener: (source: { tabId?: number }, reason: string) => void): void };
+    const onDetach: {
+      addListener(listener: (source: { tabId?: number }, reason: string) => void): void;
+      removeListener(listener: (source: { tabId?: number }, reason: string) => void): void;
+    };
     type EventListener = (source: Partial<Debuggee>, method: string, params?: unknown) => void;
     const onEvent: {
       addListener(listener: EventListener): void;

@@ -11,6 +11,7 @@ import { SidebarMobileAppCard } from "@openbot/ui/features/sidebar/SidebarMobile
 import { type SidebarPromoCard, SidebarPromoDeck } from "@openbot/ui/features/sidebar/SidebarPromoDeck";
 import { sidebarAgentJumpOrder, sidebarAgentOrder } from "@openbot/ui/features/sidebar/sidebar-agent-order";
 import { sidebarChannelWaits } from "@openbot/ui/features/sidebar/sidebar-agent-states";
+import type { SidebarProps } from "@openbot/ui/features/sidebar/sidebar-types";
 import { teamMemberName } from "@openbot/ui/features/team/TeamPersonAvatar";
 import { WrappedPromoCard } from "@openbot/ui/features/wrapped/WrappedEntry";
 import { useText } from "@openbot/ui/text";
@@ -273,6 +274,11 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
             sidebarAgentStates()[agentId],
           )?.id,
     );
+  const openAgentRow: SidebarProps["onSelectAgent"] = (agentId, threadList) => {
+    if (threadList === "expanded") return selectAgent(agentId, MAIN_THREAD_ID);
+    if (threadList === "collapsed" && agentChatShown(agentId)) return selectAgent(agentId);
+    return openAgent(agentId);
+  };
   const agentJumpOrder = () =>
     sidebarAgentJumpOrder(orderedAgents(), {
       layout: sidebarLayout(),
@@ -297,6 +303,11 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
       ? undefined
       : sidebarAgentThreads({
           tasks: agentTasks,
+          showActive: (agentId) =>
+            platform.appInfo()?.platform === "darwin" &&
+            layout.showActiveThreads() &&
+            !userHiddenAgentIds().has(agentId) &&
+            agentThreads.canChat(agentId),
           tabs: agentThreads,
           activeAgentId,
           waits,
@@ -397,7 +408,7 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
         onFolderUnpin={folderPinsSupported() ? unpinSidebarItemFromFolder : undefined}
         onReorderPinned={reorderPinnedSidebarItems}
         onReorderPeople={reorderSidebarPeople}
-        onSelectAgent={openAgent}
+        onSelectAgent={openAgentRow}
         onSelectPerson={(memberId) => void selectDirectMember(memberId)}
         onPreloadDirectConversation={props.peopleEnabled ? () => void DirectConversation.preload() : undefined}
         onCreateAgent={() => {

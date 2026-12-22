@@ -1,3 +1,4 @@
+.conversation-panel[data-settings-panel]:where(:not(.browser-panel-active)) > .agent-thread-runtime,
 .conversation-panel[data-settings-panel]:where(:not(.browser-panel-active)) .conversation-header,
 .conversation-panel[data-settings-panel]:where(:not(.browser-panel-active)) .conversation-scroll,
 .conversation-panel[data-settings-panel]:where(:not(.browser-panel-active)) .composer-wrap {

@@ -602,6 +602,7 @@ function ServerView(props: { session: ExtensionSession; onSignOut: () => void; o
                       <Match when={shown.kind === "settings"}>
                         <SettingsScreen
                           canShare={canShare()}
+                          desktopTabOnline={!view.offline && !presence().sharing}
                           onBack={back}
                           onAnalyticsChanged={(enabled) => void saveAnalyticsAnswer(props.session.token, enabled)}
                         />

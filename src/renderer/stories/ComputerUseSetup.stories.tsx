@@ -15,7 +15,7 @@ const permissionsRequired: ComputerUseState = {
   message: null,
 };
 
-function MockedSetup(props: { state?: ComputerUseState; error?: Error; loading?: boolean }) {
+function MockedSetup(props: { state?: ComputerUseState; error?: Error; loading?: boolean; tabBusy?: boolean }) {
   const previousApi = window.openbot;
   const mock = createMockOpenBot();
   mock.api.computerUse.getState = props.loading
@@ -25,6 +25,11 @@ function MockedSetup(props: { state?: ComputerUseState; error?: Error; loading?:
           throw props.error;
         }
       : async () => props.state ?? permissionsRequired;
+  let busy = props.tabBusy;
+  mock.api.computerUse.desktopTab = async ({ action }) => {
+    if (action === "revoke") busy = false;
+    return { state: busy ? "busy" : "idle" };
+  };
   window.openbot = mock.api;
   onCleanup(() => {
     mock.dispose();
@@ -32,7 +37,7 @@ function MockedSetup(props: { state?: ComputerUseState; error?: Error; loading?:
   });
   return (
     <main class="foundation-story foundation-interaction-stage">
-      <ComputerUseSetup variant="compact" />
+      <ComputerUseSetup variant="compact" canChangeBrowserProfileAccess={props.tabBusy === true} />
     </main>
   );
 }
@@ -112,6 +117,12 @@ export const ReadyWithoutInput: Story = {
           "On this desktop, OpenBot cannot type or click in other apps. For tasks on websites, ask the agent to use the OpenBot browser.",
       }}
     />
+  ),
+};
+
+export const DesktopTabActive: Story = {
+  render: () => (
+    <MockedSetup tabBusy state={{ browserProfileAccess: false, status: "ready", permissions: [], message: null }} />
   ),
 };
 

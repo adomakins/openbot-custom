@@ -127,6 +127,7 @@ const toLiveVoiceFailed = Effect.mapError(
 );
 
 interface LiveVoiceRelay {
+  readonly observeUsage?: (model: string) => (notification: AppServerNotification) => void;
   readonly client: AgentClient;
   readonly model: string;
   readonly effort: AgentReasoningEffort;
@@ -264,6 +265,7 @@ export class LiveVoice {
       Effect.mapError((failure) => this.#relayFailure(failure, agent.id)),
     );
     const cwd = yield* makeToollessDirectory().pipe(toLiveVoiceFailed);
+    let observeUsage: ((notification: AppServerNotification) => void) | undefined;
     const session: LiveSession = {
       id: randomUUID(),
       agentId: agent.id,
@@ -281,7 +283,10 @@ export class LiveVoice {
       handoffs: new Set(),
       asking: Semaphore.makeUnsafe(1),
       answer: Deferred.makeUnsafe<string, LiveVoiceFailed>(),
-      onNotification: (notification) => this.#notification(session, notification),
+      onNotification: (notification) => {
+        observeUsage?.(notification);
+        this.#notification(session, notification);
+      },
       onRequest: (request) =>
         relay.client.respondError(request.id, { code: -32601, message: "No tools in live voice." }),
       onExit: () => this.#end(session, sourceText("error.voice.live.disconnected")),
@@ -300,12 +305,14 @@ export class LiveVoice {
       yield* startToolless(relay.client).pipe(toLiveVoiceFailed);
       const config = yield* toollessConfig(relay.client).pipe(toLiveVoiceFailed);
       const chatgptRoute = yield* readCodexVoiceChatgptRoute(relay.client).pipe(toLiveVoiceFailed);
+      const selected = chatgptRoute ? CHATGPT_RELAY_MODEL : { model: relay.model, effort: relay.effort };
+      observeUsage = relay.observeUsage?.(selected.model);
       const thread = yield* relay.client
         .request(
           "thread/start",
           {
             cwd,
-            ...(chatgptRoute ? CHATGPT_RELAY_MODEL : { model: relay.model, effort: relay.effort }),
+            ...selected,
             ephemeral: true,
             persistSession: false,
             sandbox: "read-only",

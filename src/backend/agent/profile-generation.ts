@@ -49,8 +49,9 @@ export const generateProfile = Effect.fn("Agent.generateProfile")(function* (
   input: GenerateAgentProfileInput,
   sections: SidebarSection[],
   cancelled?: () => boolean,
+  observe?: GenerationObserver,
 ) {
-  const result = yield* generateTextWithoutTools(client, model, profilePrompt(input, sections), cancelled);
+  const result = yield* generateTextWithoutTools(client, model, profilePrompt(input, sections), cancelled, observe);
   const parsed = yield* Effect.try({
     try: () => extractJsonObject(result),
     catch: (cause) =>
@@ -269,11 +270,14 @@ export const toollessTurn = Effect.fnUntraced(function* (
   const instructions = structured ? STRUCTURED_INSTRUCTIONS : TURN_INSTRUCTIONS[mode];
   return yield* Effect.gen(function* () {
     const observe = typeof hooks === "function" ? hooks : hooks?.observe;
-    const completion = yield* Effect.forkChild(profileCompletion(client, provider, observe), {
-      startImmediately: true,
-    });
-    yield* prepare;
     let threadId = existingThread;
+    const completion = yield* Effect.forkChild(
+      profileCompletion(client, provider, () => threadId, observe),
+      {
+        startImmediately: true,
+      },
+    );
+    yield* prepare;
     if (!threadId) {
       const config = yield* toollessConfig(client, mode);
       const thread = yield* client
@@ -344,6 +348,7 @@ function providerFailure(message: string, provider: ProviderErrorText): Error {
 const profileCompletion = Effect.fnUntraced(function* (
   client: AgentClient,
   provider: ProviderErrorText,
+  root: () => string | undefined,
   observe?: GenerationObserver,
 ) {
   return yield* Effect.callback<string, ProfileGenerationFailed | GenerationUsageLimitError>((resume) => {
@@ -365,6 +370,8 @@ const profileCompletion = Effect.fnUntraced(function* (
     const notification = (notification: AppServerNotification) => {
       observe?.(notification);
       const params = notification.params;
+      const thread = getString(params, "threadId");
+      if (thread && root() && thread !== root()) return;
       if (notification.method === USAGE_LIMIT_METHOD) {
         limit = { resetsAt: isRecord(params) && typeof params.resetsAt === "number" ? params.resetsAt : null };
       }

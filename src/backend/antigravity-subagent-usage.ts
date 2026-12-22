@@ -162,20 +162,24 @@ function childUsage(path: string): Map<string, UsageTokens> {
   return byModel;
 }
 
-export function readAntigravitySubagentUsage(root: string, sessionId: string): AntigravitySubagentUsage[] {
+type ChildReport = AntigravitySubagentUsage | { incomplete: true };
+export function readAntigravitySubagentUsage(root: string, sessionId: string): ChildReport[] {
   if (!CONVERSATION_ID.test(sessionId)) return [];
   let children: ChildSummary[];
   try {
     children = descendants(root, sessionId);
   } catch (error) {
     logger.warn("Antigravity subagent conversations could not be read.", { error });
-    return [];
+    return [{ incomplete: true }];
   }
-  return children.flatMap((child) => {
+  return children.flatMap((child): ChildReport[] => {
     const seenKey = `${root}\n${child.id}`;
-    if (!child.finished || recordedChildren.get(seenKey) === child.modifiedAt) return [];
+    if (child.id === sessionId) return [];
+    if (!child.finished) return [{ incomplete: true }];
+    if (recordedChildren.get(seenKey) === child.modifiedAt) return [];
     try {
       const usage = childUsage(join(root, "conversations", `${child.id}.db`));
+      if (!usage.size) return [{ incomplete: true }];
       recordedChildren.set(seenKey, child.modifiedAt);
       const parsed = Date.parse(child.modifiedAt);
       const modifiedAt = Number.isFinite(parsed) ? parsed : null;
@@ -183,7 +187,7 @@ export function readAntigravitySubagentUsage(root: string, sessionId: string): A
     } catch (error) {
       if (!unreadableChildren.has(seenKey)) logger.warn("Antigravity subagent usage could not be read.", { error });
       unreadableChildren.add(seenKey);
-      return [];
+      return [{ incomplete: true }];
     }
   });
 }

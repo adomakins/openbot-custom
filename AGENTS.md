@@ -23,6 +23,10 @@ Mark each claim that you could not confirm, and say where you looked.
 an explicit developer decision. All other rules are defaults: follow the developer's preference
 and state which default you set aside. Do not argue by citing this file.
 
+## OpenBot Custom changes
+
+- Keep one Markdown note per Custom change in [the catalog](docs/custom-changes/README.md). Update the note, its code examples, source links and verification steps when the implementation changes.
+
 ## Non-negotiable
 
 - **Migrations are irreversible.** No backup of `openbot.db` is made before an upgrade. Preserve all

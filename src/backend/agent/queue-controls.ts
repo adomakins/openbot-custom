@@ -48,6 +48,7 @@ export interface QueueControlsHooks {
   closedQuestions(deliveryId: string): readonly string[];
   chatGuidance: ChatGuidance;
   routineRunsTurn(agent: AgentSummary, threadId: string | null, turnId: string): boolean;
+  taskAgent(agent: AgentSummary, taskId: string | null): AgentSummary;
   runningSession(agent: AgentSummary, threadId: string | null): string | undefined;
   asksUserInTurn(agentId: string, threadId: string, turnId: string): boolean;
 }
@@ -262,7 +263,8 @@ export class QueueControls {
     input: SteerQueuedMessageInput,
     busyModeSteer = false,
   ) {
-    const agent = yield* this.#store.existing(input.agentId).pipe(toQueueOperationFailed);
+    const parent = yield* this.#store.existing(input.agentId).pipe(toQueueOperationFailed);
+    const agent = this.#hooks.taskAgent(parent, this.#mailbox.taskIdForDelivery(input.deliveryId));
     const { client, session, snapshot, context, turnId, routineTurn, routineRun, publicThreadId, turnModel } =
       yield* queueStep(() => {
         const client = this.#providers.requireReadyClientForAgent(agent);

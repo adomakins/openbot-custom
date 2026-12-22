@@ -15,6 +15,7 @@ export interface AgentTasksPort
     | "stopRoutineRun"
     | "stopTask"
   > {
+  setTaskRuntime?: OpenBotDesktopApi["agent"]["setTaskRuntime"];
   listTaskReads?: OpenBotDesktopApi["agent"]["listTaskReads"];
   sendToTask(
     input: AgentTaskInput & {
@@ -58,6 +59,7 @@ export function agentTasksPort(server: string): AgentTasksPort {
     stopTask: (input) => agent.stopTask(input, server),
     closeTask: (input, serverId) => agent.closeTask(input, serverId ?? server),
     reopenTask: (input, serverId) => agent.reopenTask(input, serverId ?? server),
+    setTaskRuntime: (input) => agent.setTaskRuntime(input, server),
     renameTask: (input) => agent.renameTask(input, server),
     deleteTask: (input, serverId) => agent.deleteTask(input, serverId ?? server),
     deleteTaskMessage: (input) => agent.deleteConversationMessage(input, server),

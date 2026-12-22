@@ -37,6 +37,8 @@ export const messages = {
   "usage.knownTokens": "Znane tokeny bez odczytów z pamięci podręcznej",
   "usage.cacheHitRate.summary": "{rate} trafień pamięci podręcznej",
   "usage.missingUsage": "Niektóre tury z {providers} nie mają danych o tokenach. Te sumy ich nie obejmują.",
+  "usage.partial":
+    "Dane częściowe: tury bez użycia: {missingUsage}, niepełne rekordy: {incomplete}, rekordy bez szacunku kosztu: {unpriced}.",
   "usage.provider.shareOfCost": "{share} znanego kosztu",
   "usage.provider.shareOfTokens": "{share} znanych tokenów",
   "usage.dailyCost": "Koszt dzienny",

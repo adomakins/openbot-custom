@@ -42,6 +42,7 @@ export interface DefaultServerOwner {
 interface DefaultServerOptions {
   userData: string;
   home: string;
+  workspaceRoot?: string;
   serverFiles: readonly string[];
   now?: () => number;
   trash: (path: string) => Promise<void>;
@@ -157,7 +158,7 @@ export class DefaultServer {
     if (await fileIdentity(join(userData, "avatars"))) {
       for (const name of ["agents", "channels"]) files.set(`avatars/${name}`, join(userData, "avatars", name));
     }
-    const root = join(home, "OpenBot");
+    const root = this.#options.workspaceRoot ?? join(home, "OpenBot");
     if (await fileIdentity(root)) {
       for (const folder of ["Agents", "Bots"]) {
         if (!(await fileIdentity(join(root, folder)))) continue;

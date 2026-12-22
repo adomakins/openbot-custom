@@ -87,6 +87,16 @@ const answer = (message) => {
         write({ method: "thread/tokenUsage/updated", params: { threadId: params.threadId, turnId, tokenUsage } });
       }
       usage.set(params.threadId, total);
+      if(JSON.stringify(params.input).includes("meter-child")){
+        const child={threadId:"worker",turnId:"child-turn"};
+        const sample=breakdown(100,20,10,5);
+        write({method:"turn/started",params:{threadId:child.threadId,turn:{id:child.turnId}}});
+        const usageEvent={method:"thread/tokenUsage/updated",params:{...child,tokenUsage:{last:sample,total:sample}}};
+        write(usageEvent);
+        write({method:"item/completed",params:{threadId:params.threadId,turnId,item:{type:"collabAgentToolCall",tool:"spawnAgent",id:"spawn",model:"gpt-6.2-sol",receiverThreadIds:[child.threadId],status:"completed"}}});
+        write(usageEvent);
+        write({method:"turn/completed",params:{threadId:child.threadId,turn:{id:child.turnId,status:"completed"}}});
+      }
       setTimeout(() => {
         for (const item of tools) write({ method: "item/completed", params: { threadId: params.threadId, turnId, item: { ...item, status: "completed", exitCode: 0, aggregatedOutput: "PRIVATE_OUTPUT_FIXTURE" } } });
         const item = { type: "agentMessage", id: "message-" + turnId, text: "Done.", phase: "final_answer" };
@@ -436,6 +446,20 @@ try {
   assert.equal(group.costUsd.reported.turns, 0);
   assert.equal(group.costUsd.estimate.turns, report.cases.length);
   assert.ok(Math.abs(group.costUsd.estimate.total - cost) < 1e-12);
+  const childReceipt = await runCauseEffect(
+    agents.sendMessage({ agentId: agent.id, text: "meter-child prompts=30000" }),
+  );
+  const delivery = childReceipt.deliveries[0]?.id;
+  assert.ok(delivery);
+  await settled(delivery, "child usage");
+  const owner = turnsOf(chatThread).at(-1);
+  assert.ok(owner);
+  const rows = records(owner);
+  assert.equal(rows.length, 2);
+  const child = rows.find((row) => row.model === "gpt-6.2-sol");
+  assert.equal(child?.agentId, agent.id);
+  assert.equal(child.threadId, chatThread);
+  assert.deepEqual(child.tokens, { uncachedInput: 70, cachedInput: 20, cacheCreation: 10, output: 5 });
   report.passed = true;
 } catch (error) {
   report.error = error instanceof Error ? (error.stack ?? error.message) : String(error);

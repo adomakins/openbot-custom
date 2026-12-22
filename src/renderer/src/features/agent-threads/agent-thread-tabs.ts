@@ -1,4 +1,4 @@
-import type { AgentTask } from "@openbot/contracts/ipc";
+import type { AgentTask, ThreadRuntime } from "@openbot/contracts/ipc";
 import { isAgentTaskListed } from "@openbot/team-client/agent-tasks";
 import { TOAST_DURATION, toast } from "@openbot/ui";
 import { DRAFT_THREAD_ID, MAIN_THREAD_ID } from "@openbot/ui/features/conversation/threads/thread-types";
@@ -35,6 +35,15 @@ export function createAgentThreadTabs(options: AgentThreadTabsOptions) {
   const scopeIsCurrent = createScopeGuard();
   const ownServerId = untrack(serverId);
   const [tabsByServer, setTabsByServer] = createSignal<ThreadTabsByServer>(readThreadTabs());
+  const [draftModels, setDraftModels] = createSignal<ReadonlyMap<string, ThreadRuntime>>(new Map());
+  function setDraftModel(agentId: string, runtime: ThreadRuntime | null) {
+    setDraftModels((current) => {
+      const next = new Map(current);
+      if (runtime) next.set(agentId, runtime);
+      else next.delete(agentId);
+      return next;
+    });
+  }
   const [drafts, setDrafts] = createSignal<ReadonlySet<string>>(new Set());
   const [hidden, setHidden] = createSignal<ReadonlySet<string>>(new Set());
   const [reopening, setReopening] = createSignal<ReadonlyMap<string, string>>(new Map());
@@ -104,6 +113,7 @@ export function createAgentThreadTabs(options: AgentThreadTabsOptions) {
   }
 
   function setDraft(agentId: string, shownDraft: boolean): void {
+    if (!shownDraft) setDraftModel(agentId, null);
     setDrafts((current) => {
       if (current.has(agentId) === shownDraft) return current;
       const next = new Set(current);
@@ -469,7 +479,7 @@ export function createAgentThreadTabs(options: AgentThreadTabsOptions) {
   }
 
   async function sendDraft(agentId: string, text: string, attachmentDraftIds: string[]): Promise<boolean> {
-    const started = await tasks.startTask(agentId, text, attachmentDraftIds);
+    const started = await tasks.startTask(agentId, text, attachmentDraftIds, draftModels().get(agentId));
     if (!started) return false;
     if (!scopeIsCurrent()) {
       const stored = readThreadTabs();
@@ -614,6 +624,8 @@ export function createAgentThreadTabs(options: AgentThreadTabsOptions) {
   return {
     openIds,
     sideIds,
+    draftModel: (agentId: string) => draftModels().get(agentId),
+    setDraftModel,
     hasDraft,
     activeId,
     mainThreadSelected,

@@ -5,6 +5,8 @@ import { chatVisualReply } from "@openbot/contracts/chat-visual";
 import { sortConversationMessages } from "@openbot/contracts/conversation-order";
 import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
 import {
+  AGENT_PROVIDERS,
+  AGENT_REASONING_EFFORTS,
   AGENT_TASK_QUEUED_PREVIEW,
   type AgentEvent,
   type AgentSummary,
@@ -22,6 +24,9 @@ import {
   type ConversationMessage,
   type ConversationSnapshot,
   fitAgentTaskTitle,
+  providerDisplayName,
+  type SetTaskRuntimeInput,
+  type ThreadRuntime,
 } from "@openbot/contracts/ipc";
 import { agentThreadRequestsOf } from "@openbot/contracts/team-protocol/agent-thread-requests-v1";
 import { sourceText } from "@openbot/i18n/source";
@@ -89,6 +94,9 @@ const OPEN_THREAD_STATE: Record<AgentTaskOutcome, OpenThreadNote["state"]> = {
 };
 
 export const startTaskToolSchema = z.strictObject({
+  provider: z.enum(AGENT_PROVIDERS).optional(),
+  model: z.string().trim().min(1).max(160).optional(),
+  reasoningEffort: z.enum(AGENT_REASONING_EFFORTS).optional(),
   title: z.string().trim().min(1).max(INPUT_LIMITS.agentTaskTitle),
   brief: z.string().trim().min(1).max(INPUT_LIMITS.messageText),
 });
@@ -116,6 +124,8 @@ export interface ShownTaskReport {
 export interface AgentTasksHooks {
   emit(event: AgentEvent): void;
   agent(agentId: string): AgentSummary | undefined;
+  runtimeChanged?(agentId: string, threadId: string, note: string): void;
+  selectRuntime?(agent: AgentSummary, input: Partial<ThreadRuntime>): ThreadRuntime | string;
   defaultTaskLimit(): number;
   hold(agentId: string, taskId: string): string | null;
   queued(agentId: string): void;
@@ -138,6 +148,7 @@ export interface AgentTaskCaller {
   inExecutionThread: boolean;
   laneTaskId: string | null;
   requesterIds: readonly string[];
+  canManageRuntime?: boolean;
 }
 
 interface TaskBrief {
@@ -281,12 +292,71 @@ export class AgentTasks implements TaskLanes {
     return task;
   }
 
-  create(agentId: string, text: string, origin: AgentThreadOrigin): AgentThreadRecord {
+  #selectRuntime(agent: AgentSummary, input: Partial<ThreadRuntime>): ThreadRuntime | string {
+    return this.#hooks.selectRuntime?.(agent, input) ?? sourceText("error.agent.modelUnavailable");
+  }
+
+  runtimeAgent(agent: AgentSummary, taskId: string | null): AgentSummary {
+    if (!taskId) return agent;
+    const task = this.#store.task(taskId);
+    if (!task || task.agentId !== agent.id) return agent;
+    const { runtime, actualRuntime } = this.#store.runtimes(task.threadId);
+    if (!runtime) return agent;
+    const selected =
+      actualRuntime && this.#hooks.turnActive(agent.id, task.threadId)
+        ? actualRuntime
+        : this.#selectRuntime(agent, runtime);
+    if (typeof selected === "string") return { ...agent };
+    const result = { ...agent, ...selected };
+    if (result.provider !== agent.provider) delete result.providerAccountId;
+    return result;
+  }
+
+  overridden(threadId: string): boolean {
+    return this.#store.runtimes(threadId).runtime !== undefined;
+  }
+
+  ran(threadId: string, actualRuntime: ThreadRuntime): void {
+    const task = this.#store.taskForThread(threadId);
+    if (!task) return;
+    const { runtime, actualRuntime: last } = this.#store.runtimes(threadId);
+    if (last && sameRuntime(last, actualRuntime)) return;
+    this.#store.saveRuntime(threadId, runtime ?? null, actualRuntime);
+    if (runtime && (last || !sameRuntime(runtime, actualRuntime)))
+      this.#hooks.runtimeChanged?.(task.agentId, threadId, runtimeNote(runtime, actualRuntime));
+    this.changed(task.agentId);
+  }
+
+  setRuntime(input: SetTaskRuntimeInput): void {
+    const task = this.requireClosable(input.agentId, input.taskId);
+    const current = this.publicTask(task);
+    if (current.liveMeeting || task.routineId || task.workflowId || current.state !== "idle" || !this.#finished(task))
+      throw new Error(sourceText("error.backend.branchSourceBusy"));
+    if (input.runtime) this.#validateRuntime(task.agentId, input.runtime);
+    this.#store.saveRuntime(task.threadId, input.runtime);
+    this.changed(task.agentId);
+  }
+
+  #validateRuntime(agentId: string, runtime: ThreadRuntime): void {
+    const agent = this.#hooks.agent(agentId);
+    if (!agent) throw new Error(sourceText("error.backend.threadNotFound"));
+    const result = this.#selectRuntime(agent, runtime);
+    if (typeof result === "string") throw new Error(result);
+  }
+
+  create(agentId: string, text: string, origin: AgentThreadOrigin, runtime?: ThreadRuntime): AgentThreadRecord {
+    if (runtime) this.#validateRuntime(agentId, runtime);
     const title = taskTitle(text);
     if (!title) throw new Error(sourceText("error.backend.threadTitleRequired"));
     if (origin === "user") this.#archiveOldestToFreeAPlace(agentId);
     this.#requireRoom(agentId);
-    const task = this.#store.create({ agentId, origin, title, titleSource: origin === "agent" ? "agent" : "auto" });
+    const task = this.#store.create({
+      agentId,
+      origin,
+      title,
+      ...(runtime ? { runtime } : {}),
+      titleSource: origin === "agent" ? "agent" : "auto",
+    });
     this.#conversation.registerTaskThread(agentId, task.threadId);
     return task;
   }
@@ -445,7 +515,14 @@ export class AgentTasks implements TaskLanes {
       .slice(0, TASK_REPORT_RUNNING_LIMIT)
       .map((other) => ({ taskId: other.taskId, title: other.title }));
     const outcome = task.outcome === "interrupted" && this.#userStops.has(task.taskId) ? "stopped" : task.outcome;
-    return { taskId: task.taskId, title: task.title, outcome, closed: task.closedAt !== null, stillRunning };
+    return {
+      ...this.#store.runtimes(task.threadId),
+      taskId: task.taskId,
+      title: task.title,
+      outcome,
+      closed: task.closedAt !== null,
+      stillRunning,
+    };
   }
 
   openThreads(agentId: string): OpenThreadNote[] {
@@ -831,6 +908,12 @@ export class AgentTasks implements TaskLanes {
     const parsed = startTaskToolSchema.safeParse(params.arguments);
     if (!parsed.success) return openBotToolFailure(sourceText("error.backend.taskToolInvalid"));
     if (caller.inExecutionThread) return openBotToolFailure(sourceText("error.backend.taskOwnChatOnly"));
+    if (
+      (parsed.data.provider || parsed.data.model || parsed.data.reasoningEffort) &&
+      caller.requesterIds.length &&
+      !caller.canManageRuntime
+    )
+      return openBotToolFailure(sourceText("error.team.agentManageDenied"));
     return yield* this.#starts.withPermit(this.#start(params, caller, parsed.data));
   });
 
@@ -932,11 +1015,22 @@ export class AgentTasks implements TaskLanes {
       return openBotToolFailure(
         sourceText("error.backend.taskUnfinishedLimit", { count: AGENT_STARTED_UNFINISHED_TASKS }),
       );
+    const parent = this.#hooks.agent(caller.agentId);
+    if (!parent) return openBotToolFailure(sourceText("error.backend.threadNotFound"));
+    const runtime =
+      input.provider || input.model || input.reasoningEffort
+        ? this.#selectRuntime(parent, {
+            ...(input.provider ? { provider: input.provider } : {}),
+            ...(input.model ? { model: input.model } : {}),
+            ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {}),
+          })
+        : undefined;
+    if (typeof runtime === "string") return openBotToolFailure(runtime);
     const archived = this.#archivedToKeepAFreePlace(open);
     if (open.length - archived.length >= INPUT_LIMITS.agentTasks)
       return openBotToolFailure(sourceText("error.backend.threadOpenLimitReached", { count: INPUT_LIMITS.agentTasks }));
     for (const task of archived) this.#closeQuietly(task);
-    const task = this.create(caller.agentId, input.title, "agent");
+    const task = this.create(caller.agentId, input.title, "agent", runtime);
     if (archived.length > 0) yield* this.#hooks.archived(caller.agentId, archived);
     const queued = yield* this.#mailbox
       .enqueue({
@@ -1000,7 +1094,7 @@ export class AgentTasks implements TaskLanes {
           .flatMap((requestId) => this.#mailbox.requestSenderAgentId(requestId) ?? []),
       ),
     ].map((agentId) => this.#hooks.agent(agentId)?.name ?? agentId);
-    return startedTaskResult(task, waiting);
+    return startedTaskResult(task, waiting, this.#store.runtimes(task.threadId).runtime);
   }
 
   readonly releaseHeldRequests = Effect.fn("AgentTasks.releaseHeldRequests")(function* (
@@ -1230,14 +1324,19 @@ export class AgentTasks implements TaskLanes {
     const shownId = shownReportId(task.taskId, event.turnId);
     const mainThreadId = this.#hooks.agent(task.agentId)?.threadId ?? null;
     if (direct && mainThreadId !== null) {
-      const createdAt = this.#showReport(task, mainThreadId, event.turnId, shownId, answer);
+      const { runtime, actualRuntime } = this.#store.runtimes(task.threadId);
+      const text =
+        runtime && actualRuntime && !sameRuntime(runtime, actualRuntime)
+          ? [answer, runtimeNote(runtime, actualRuntime)].join("\n\n")
+          : answer;
+      const createdAt = this.#showReport(task, mainThreadId, event.turnId, shownId, text);
       if (createdAt !== null)
         yield* this.#hooks.reportShown({
           agentId: task.agentId,
           threadId: mainThreadId,
           turnId: event.turnId,
           messageId: shownId,
-          text: answer,
+          text,
           createdAt,
         });
       return;
@@ -1453,6 +1552,7 @@ export class AgentTasks implements TaskLanes {
       threadId: task.threadId,
       origin: task.origin,
       title: fitAgentTaskTitle(task.title),
+      ...this.#store.runtimes(task.threadId),
       state,
       outcome: task.outcome,
       hold,
@@ -1518,12 +1618,32 @@ function branchTitle(sourceTitle: string, titles: readonly string[]): string {
   return `${prefix}${last + 1}`;
 }
 
-function startedTaskResult(task: AgentThreadRecord, waiting: readonly string[]): OpenBotToolResponse {
+function sameRuntime(a: ThreadRuntime, b: ThreadRuntime) {
+  return a.provider === b.provider && a.model === b.model && a.reasoningEffort === b.reasoningEffort;
+}
+
+function runtimeNote(requested: ThreadRuntime, actual: ThreadRuntime) {
+  const model = runtimeLabel(actual);
+  return sameRuntime(requested, actual)
+    ? sourceText("status.agent.modelReturnedWhenListed", { model })
+    : sourceText("status.agent.modelSwitchedForRemovedModel", { previous: runtimeLabel(requested), model });
+}
+
+function runtimeLabel(runtime: ThreadRuntime) {
+  return [providerDisplayName(runtime.provider), runtime.model, runtime.reasoningEffort].join(" · ");
+}
+
+function startedTaskResult(
+  task: AgentThreadRecord,
+  waiting: readonly string[],
+  runtime?: ThreadRuntime,
+): OpenBotToolResponse {
   const note =
     "The task runs in its own conversation beside this chat, and the user can follow it in its tab. When its turn ends, OpenBot shows its final answer to the user in your main chat. When you start more than one task in a turn, their answers come back to you as task reports instead. Start the other independent tasks now, do the quick parts yourself, tell the user in one sentence what runs, and end your turn. Do not wait for the task or read it to check progress.";
   return openBotToolResult({
     taskId: task.taskId,
     title: task.title,
+    ...(runtime ? { runtime } : {}),
     note:
       waiting.length === 0
         ? note

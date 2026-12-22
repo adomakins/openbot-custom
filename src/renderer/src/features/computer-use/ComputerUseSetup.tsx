@@ -304,6 +304,7 @@ export function ComputerUseSetup(props: ComputerUseSetupProps) {
             description={t("computerUse.browserProfileAccess.description")}
           />
         </ItemGroup>
+        <DesktopTabSettings />
         <Show when={accessError()}>
           <Alert tone="danger" class="computer-use-alert" role="alert">
             <AlertContent>
@@ -345,6 +346,58 @@ export function ComputerUseSetup(props: ComputerUseSetupProps) {
     >
       <div class="computer-use-settings">{content()}</div>
     </Show>
+  );
+}
+
+function DesktopTabSettings() {
+  const { t } = useText();
+  const [busy, setBusy] = createSignal(false);
+  const [error, setError] = createSignal(false);
+  let revision = 0;
+  async function refresh(revoke = false) {
+    const id = ++revision;
+    try {
+      const status = await computerUsePort().computerUse.desktopTab({ action: revoke ? "revoke" : "status" });
+      if (id !== revision) return;
+      setError(status.state === "failed");
+      setBusy(status.state === "busy");
+    } catch {
+      if (id === revision) setError(true);
+    }
+  }
+  onSettled(() => {
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 1500);
+    return () => {
+      revision++;
+      window.clearInterval(timer);
+    };
+  });
+  return (
+    <ItemGroup class="settings-modal-card computer-use-card">
+      <Item class="settings-modal-row computer-use-row" data-settings-row="composer.desktopTab.title">
+        <ItemContent>
+          <ItemTitle>{t("composer.desktopTab.title")}</ItemTitle>
+          <ItemDescription>{t("composer.desktopTab.setup")}</ItemDescription>
+          <ItemDescription>
+            <span role="status">
+              {error()
+                ? t("composer.desktopTab.failed")
+                : busy()
+                  ? t("composer.desktopTab.busy")
+                  : t("composer.desktopTab.idle")}
+            </span>
+          </ItemDescription>
+        </ItemContent>
+        <Show when={busy()}>
+          <ItemActions>
+            <Button type="button" variant="outline" size="sm" onClick={() => void refresh(true)}>
+              {t("composer.desktopTab.stop")}
+            </Button>
+          </ItemActions>
+        </Show>
+      </Item>
+    </ItemGroup>
   );
 }
 

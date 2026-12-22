@@ -58,6 +58,7 @@ import {
   SIGNED_OUT_CHANNEL_MEMBER_ID,
   type SidebarLayoutAction,
   type SidebarLayoutSnapshot,
+  type ThreadRuntime,
   withAudioModels,
   withFastServiceTiers,
   withKeptModels,
@@ -137,6 +138,10 @@ import {
   AGENT_THREAD_REQUESTS_ROUTES,
   withAgentThreadRequests,
 } from "@openbot/contracts/team-protocol/agent-thread-requests-v1";
+import {
+  AGENT_THREAD_RUNTIME_CAPABILITY,
+  AGENT_THREAD_RUNTIME_ROUTES,
+} from "@openbot/contracts/team-protocol/agent-thread-runtime-v1";
 import { AGENT_THREADS_CAPABILITY, AGENT_THREADS_ROUTES } from "@openbot/contracts/team-protocol/agent-threads-v1";
 import { AGENT_TURN_RETRY_CAPABILITY } from "@openbot/contracts/team-protocol/agent-turn-retry-v1";
 import {
@@ -360,6 +365,7 @@ import {
   parseSetAgentAvatar,
   parseSetChannelImage,
   parseSetMessagePinned,
+  parseSetTaskRuntime,
   parseSidebarFolderAction,
   parseStartAgentTask,
   parseSteerQueuedMessage,
@@ -390,6 +396,7 @@ function taskRemoteUnsupported(): never {
 }
 
 interface RemoteTaskBody {
+  runtime?: ThreadRuntime | null;
   agentId: string;
   taskId?: string;
   text?: string;
@@ -455,6 +462,8 @@ export function agentIpcHandlers({
 }: AgentIpcDependencies): Pick<IpcGroupHandlers, "agent"> {
   const remoteTaskRequest = <T>(serverId: string, path: string, decoder: ResponseDecoder<T>, body: RemoteTaskBody) => {
     if (!remoteServers.supportsCapability(serverId, AGENT_TASKS_CAPABILITY)) taskRemoteUnsupported();
+    if (body.runtime !== undefined && !remoteServers.supportsCapability(serverId, AGENT_THREAD_RUNTIME_CAPABILITY))
+      taskRemoteUnsupported();
     if (body.attachmentDraftIds?.length && !remoteServers.supportsCapability(serverId, AGENT_THREAD_FILES_CAPABILITY))
       taskRemoteUnsupported();
     if (body.replyToMessageId && !remoteServers.supportsCapability(serverId, AGENT_THREAD_REPLIES_CAPABILITY))
@@ -1862,12 +1871,17 @@ export function agentIpcHandlers({
           const files = input.attachmentDraftIds?.length ? { attachmentDraftIds: input.attachmentDraftIds } : null;
           return remoteTaskRequest(
             serverId,
-            files ? AGENT_THREAD_FILES_ROUTES.start : AGENT_TASKS_ROUTES.start,
+            input.runtime
+              ? AGENT_THREAD_RUNTIME_ROUTES.start
+              : files
+                ? AGENT_THREAD_FILES_ROUTES.start
+                : AGENT_TASKS_ROUTES.start,
             decodeRemoteAgentTask,
             {
               agentId: input.agentId,
               text: input.text,
               ...files,
+              ...(input.runtime ? { runtime: input.runtime } : {}),
               ...(input.clientMessageId === undefined ? {} : { clientMessageId: input.clientMessageId }),
             },
           );
@@ -1916,6 +1930,10 @@ export function agentIpcHandlers({
         local: (parsed) => service.reopenTask(parsed),
         remote: (parsed, serverId) =>
           remoteTaskRequest(serverId, AGENT_TASKS_ROUTES.reopen, acceptEmpty, agentTaskBody(parsed)),
+      }),
+      setTaskRuntime: scopedHandler(parseSetTaskRuntime, {
+        local: (input) => service.setTaskRuntime(input),
+        remote: (input, serverId) => remoteTaskRequest(serverId, AGENT_THREAD_RUNTIME_ROUTES.set, acceptEmpty, input),
       }),
       renameTask: scopedHandler(parseRenameAgentTask, {
         local: (parsed) => service.renameTask(parsed, parsed.title),

@@ -35,6 +35,8 @@ export const messages = {
   "usage.knownTokens": "Bekannte Tokens ohne Cache-Lesevorgänge",
   "usage.cacheHitRate.summary": "{rate} Cache-Trefferquote",
   "usage.missingUsage": "Einige Durchläufe mit {providers} haben keine Token-Daten. Diese Summen enthalten sie nicht.",
+  "usage.partial":
+    "Unvollständige Daten: {missingUsage} Durchläufe ohne Nutzung, {incomplete} unvollständige Einträge, {unpriced} Einträge ohne Kostenschätzung.",
   "usage.provider.shareOfCost": "{share} der bekannten Kosten",
   "usage.provider.shareOfTokens": "{share} der bekannten Tokens",
   "usage.dailyCost": "Tägliche Kosten",

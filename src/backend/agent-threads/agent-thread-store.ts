@@ -7,6 +7,8 @@ import {
   type AttachmentSummary,
   CHANNEL_RESUME_ITEM_TYPE,
   type ConversationMessage,
+  isThreadRuntime,
+  type ThreadRuntime,
 } from "@openbot/contracts/ipc";
 import { type DynamicRecord, isDynamicRecord, isOneOf, isString } from "@openbot/contracts/runtime-values";
 import { ORDER_KEY_DESC } from "../database/conversation-queries";
@@ -15,6 +17,7 @@ import {
   databaseRow,
   databaseRows,
   decodeConversationMessageJson,
+  objectValue,
   optionalStringColumn,
   requiredStringColumn,
 } from "../database/database-rows";
@@ -68,6 +71,7 @@ export interface AgentThreadBranchInput {
 }
 
 export interface AgentThreadInput {
+  runtime?: ThreadRuntime;
   agentId: string;
   origin: AgentThreadOrigin;
   title: string;
@@ -430,7 +434,11 @@ export class AgentThreadStore {
           aggregateType: "agent-thread",
           aggregateId: threadId,
           eventType: "agent-thread.created",
-          payload: { agentId: input.agentId, origin: input.origin },
+          payload: {
+            agentId: input.agentId,
+            origin: input.origin,
+            ...(input.runtime ? { runtime: input.runtime } : {}),
+          },
         },
       ],
       (db, sequences) => {
@@ -468,6 +476,39 @@ export class AgentThreadStore {
     const created = this.taskForThread(threadId);
     if (!created) throw new Error("The thread was not stored.");
     return created;
+  }
+
+  runtimes(threadId: string): { runtime?: ThreadRuntime; actualRuntime?: ThreadRuntime } {
+    const row = databaseRow(
+      cachedStatement(
+        this.#database.connection,
+        `SELECT payload_json FROM orchestration_events WHERE aggregate_type = 'agent-thread'
+       AND aggregate_id = ? AND event_type IN ('agent-thread.created','agent-thread.runtime')
+       ORDER BY sequence DESC LIMIT 1`,
+      ).get(threadId),
+    );
+    if (!row) return {};
+    const data = objectValue(JSON.parse(requiredStringColumn(row, "payload_json")));
+    if (!data) return {};
+    return {
+      ...(isThreadRuntime(data.runtime) ? { runtime: data.runtime } : {}),
+      ...(isThreadRuntime(data.actualRuntime) ? { actualRuntime: data.actualRuntime } : {}),
+    };
+  }
+
+  saveRuntime(threadId: string, runtime: ThreadRuntime | null, actualRuntime?: ThreadRuntime): void {
+    this.#database.dispatch(
+      `agent-thread-runtime:${threadId}:${randomUUID()}`,
+      [
+        {
+          aggregateType: "agent-thread",
+          aggregateId: threadId,
+          eventType: "agent-thread.runtime",
+          payload: { runtime, ...(actualRuntime ? { actualRuntime } : {}) },
+        },
+      ],
+      () => null,
+    );
   }
 
   rename(threadId: string, title: string): void {

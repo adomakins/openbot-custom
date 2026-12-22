@@ -3,11 +3,13 @@ import { useText } from "@openbot/ui/text";
 import { createSignal, createUniqueId, For, onSettled, Show } from "solid-js";
 import { analyticsLinked, setAnalyticsLinked } from "./analytics";
 import { removeAllowedSite, setSharingEnabled, siteName, useAllowedSites, useSharingEnabled } from "./BrowserSharing";
+import { DesktopTabPanel } from "./DesktopTabPanel";
 import { readSession } from "./extension-storage";
 import { iconAnimations, setIconAnimations } from "./icon-animations";
 
 interface SettingsScreenProps {
   canShare: boolean;
+  desktopTabOnline: boolean;
   onBack: () => void;
   onAnalyticsChanged: (enabled: boolean) => void;
 }
@@ -62,6 +64,9 @@ export function SettingsScreen(props: SettingsScreenProps) {
                 description={t("extension.browser.shareTabsDescription")}
               />
             </div>
+            <Show when={!sharing() && props.desktopTabOnline}>
+              <DesktopTabPanel />
+            </Show>
             <SharedTabsRow />
           </Show>
         </div>

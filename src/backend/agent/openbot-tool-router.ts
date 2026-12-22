@@ -260,6 +260,7 @@ import {
   visualReplyFileName,
   visualReplyMessageId,
 } from "./delivery-content";
+import type { DesktopTab } from "./desktop-tab";
 import type { DrainScheduler } from "./drain-scheduler";
 import {
   type AgentEmail,
@@ -704,6 +705,7 @@ export interface OpenBotToolRouterOptions {
   outlookApi?: OutlookApi | undefined;
   vaultItems?: VaultItems | null | undefined;
   codexSubagentParent?: ((childThreadId: string) => CodexSubagentParent | undefined) | undefined;
+  desktopTab?: DesktopTab;
   clientBrowser?: ClientBrowser | null | undefined;
   clientComputer?: ClientComputer | null | undefined;
   fromChrome?: ((deliveryId: string) => boolean) | undefined;
@@ -773,6 +775,7 @@ export class OpenBotToolRouter {
   readonly #codexSubagentParent: (childThreadId: string) => CodexSubagentParent | undefined;
   readonly #browser: AgentBrowserHost;
   readonly #browserUploads: BrowserUploads;
+  readonly #desktopTab: DesktopTab | undefined;
   readonly #clientBrowser: ClientBrowser | null;
   readonly #clientComputer: ClientComputer | null;
   readonly #fromChrome: (deliveryId: string) => boolean;
@@ -863,6 +866,7 @@ export class OpenBotToolRouter {
     this.#codexSubagentParent = options.codexSubagentParent ?? (() => undefined);
     this.#browser = options.browser;
     this.#browserUploads = options.browserUploads;
+    this.#desktopTab = options.desktopTab;
     this.#clientBrowser = options.clientBrowser ?? null;
     this.#clientComputer = options.clientComputer ?? null;
     this.#fromChrome = options.fromChrome ?? (() => false);
@@ -1190,6 +1194,47 @@ export class OpenBotToolRouter {
               return;
             }
             const callArgs = repairBrowserToolInput(toolRequest.params.tool, toolRequest.params.arguments).value;
+            const desktop = this.#desktopTab;
+            const desktopScope = () => {
+              if (!desktop || toolRequest.subagent || toolRequest.signal?.aborted || !client.running) return null;
+              const scope = this.#conversation.historyScope(toolRequest.params.threadId, client);
+              const turnId = toolRequest.params.turnId;
+              if (
+                scope?.agentId !== agentId ||
+                this.#conversation.requireKnownAgent(agentId).threadId !== scope.threadId ||
+                this.#conversation.workingSnapshot(agentId)?.activeTurnId !== turnId
+              )
+                return null;
+              const items = this.#mailbox.findDeliveriesByTurn(agentId, turnId);
+              const delivery = items.length === 1 ? items[0]?.delivery : null;
+              if (!delivery || !desktop.requested(delivery.id) || this.#mailbox.taskIdForDelivery(delivery.id) !== null)
+                return null;
+              return { ...scope, turnId, delivery };
+            };
+            if (desktop?.hasRestrictions) {
+              const listed = desktop.list(desktopScope());
+              const reserved =
+                isRecord(callArgs) &&
+                typeof callArgs.tabId === "string" &&
+                callArgs.tabId.startsWith("chrome:desktop:");
+              const restricted = this.#mailbox
+                .findDeliveriesByTurn(agentId, toolRequest.params.turnId)
+                .some(({ delivery }) => desktop.restricted(delivery.id));
+              if (listed || reserved || restricted) {
+                const result =
+                  listed && toolRequest.params.tool === "list_tabs"
+                    ? listed
+                    : yield* desktop
+                        .call(desktopScope, toolRequest.params.tool, callArgs)
+                        .pipe(Effect.raceFirst(requestAborted(toolRequest.signal)));
+                if (client.running && !toolRequest.signal?.aborted)
+                  client.respond(
+                    toolRequest.id,
+                    result.success && !desktop.list(desktopScope()) ? openBotToolFailure("Tab access ended.") : result,
+                  );
+                return;
+              }
+            }
             if (isClientBrowserCall(toolRequest.params.tool, callArgs)) {
               const signal = toolRequest.signal;
               if (signal?.aborted) return;
@@ -3410,13 +3455,19 @@ export class OpenBotToolRouter {
 
     const callerThreadId = this.#conversation.publicThreadId(senderAgentId, params.threadId);
     const callerTaskId = this.#tasks.taskForThread(callerThreadId);
+    const requesterIds = this.#memberRequesters(senderAgentId, params.turnId);
     const caller = {
       agentId: senderAgentId,
       inExecutionThread:
         this.#conversation.isExecutionThread(callerThreadId) &&
         !(callerTaskId !== null && this.#tasks.isRoutineThread(callerTaskId)),
       laneTaskId: callerTaskId,
-      requesterIds: this.#memberRequesters(senderAgentId, params.turnId),
+      requesterIds,
+      canManageRuntime: requesterIds.every(
+        (personId) =>
+          this.#personCanAdminister(personId) ||
+          this.#channels.hooks.personAgentLevel?.(personId, senderAgentId) === "manage",
+      ),
     };
     const waitResult = this.#waits.handleTool(params, {
       agentId: senderAgentId,

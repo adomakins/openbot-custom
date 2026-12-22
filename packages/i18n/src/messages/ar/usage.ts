@@ -39,6 +39,8 @@ export const messages = {
   "usage.knownTokens": "الرموز المعروفة دون قراءات ذاكرة التخزين المؤقت",
   "usage.cacheHitRate.summary": "معدل إصابة ذاكرة التخزين المؤقت {rate}",
   "usage.missingUsage": "بعض الأدوار مع {providers} ليس لها بيانات رموز. لا تشملها هذه الإجماليات.",
+  "usage.partial":
+    "بيانات جزئية: {missingUsage} دور دون استخدام، و{incomplete} سجل غير مكتمل، و{unpriced} سجل دون تقدير للتكلفة.",
   "usage.provider.shareOfCost": "{share} من التكلفة المعروفة",
   "usage.provider.shareOfTokens": "{share} من الرموز المعروفة",
   "usage.dailyCost": "التكلفة اليومية",

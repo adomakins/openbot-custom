@@ -100,6 +100,10 @@ export const messages = {
   "sidebar.agentMenu.more": "Más",
   "sidebar.agentMenu.publish": "Publicar agente",
   "sidebar.agentMenu.copyId": "Copiar ID",
+  "sidebar.threads.automatic": "Mostrar hilos activos automáticamente",
+  "sidebar.threads.description":
+    "Muestra el trabajo en curso y los hilos fallidos debajo de cada agente en la barra lateral.",
+  "sidebar.threads.active": "Hilos activos: {total}",
   "sidebar.threads.label": "Hilos de {name}",
   "sidebar.threads.show": "Mostrar hilos",
   "sidebar.threads.hide": "Ocultar hilos",

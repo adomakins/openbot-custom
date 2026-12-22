@@ -661,7 +661,7 @@ export function ProviderModelPicker(props: ProviderModelPickerProps) {
         }}
       >
         <ContentExitMotion panel={() => popover} />
-        <Popover.Title class="sr-only">{t("provider.picker.title")}</Popover.Title>
+        <Popover.Title class="sr-only">{props.ariaLabel ?? t("provider.picker.title")}</Popover.Title>
         {content.children}
       </Popover.Content>
     );

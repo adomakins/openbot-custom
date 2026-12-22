@@ -255,6 +255,10 @@ import {
   AGENT_THREAD_REQUESTS_ROUTES,
 } from "@openbot/contracts/team-protocol/agent-thread-requests-v1";
 import {
+  AGENT_THREAD_RUNTIME_CAPABILITY,
+  AGENT_THREAD_RUNTIME_ROUTES,
+} from "@openbot/contracts/team-protocol/agent-thread-runtime-v1";
+import {
   AGENT_THREAD_UNREAD_CAPABILITY,
   AGENT_THREAD_UNREAD_ROUTE,
 } from "@openbot/contracts/team-protocol/agent-thread-unread-v1";
@@ -2987,6 +2991,9 @@ const fakeAgentTasks: TeamApiAgentTasks = {
     if (input.taskId !== "task-archived") return unused("reopenTask")();
     record("reopenTask", input);
     throw new AgentThreadLimitError();
+  },
+  setTaskRuntime: (input) => {
+    record("setTaskRuntime", input);
   },
   renameTask: unused("renameTask"),
   deleteTask: (input) => Effect.sync(() => record("deleteTask", input)),
@@ -24125,6 +24132,45 @@ try {
         callsOf("reopenTask").length === 1 &&
         logged.slice(loggedBeforeLimit).every((line) => !line.includes("Team API request failed")),
       [summary(fullMove), summary(fullStart), summary(fullFilesStart), summary(fullRestore)],
+    );
+    const runtime = { provider: "codex", model: "gpt-6-luna", reasoningEffort: "medium" };
+    const threadSettings = { agentId: "agent-ada", taskId: "task-idle", runtime };
+    const runtimeOptions = {
+      protocol: TEAM_PROTOCOL_V10,
+      capabilities: [AGENT_THREAD_RUNTIME_CAPABILITY],
+      token: adaToken,
+    };
+    const oldHost = await call("POST", AGENT_THREAD_RUNTIME_ROUTES.set, {
+      token: adaToken,
+      ...tasksV9,
+      json: threadSettings,
+    });
+    accessLevels = { revision: 24, everyone: { "agent-ada": "chat" }, roles: [] };
+    const deniedRuntime = await call("POST", AGENT_THREAD_RUNTIME_ROUTES.set, {
+      ...runtimeOptions,
+      token: bobToken,
+      json: threadSettings,
+    });
+    accessLevels = { revision: 25, everyone: {}, roles: [] };
+    const changedRuntime = await call("POST", AGENT_THREAD_RUNTIME_ROUTES.set, {
+      ...runtimeOptions,
+      json: threadSettings,
+    });
+    const runtimeStart = await call("POST", AGENT_THREAD_RUNTIME_ROUTES.start, {
+      ...runtimeOptions,
+      json: { agentId: "agent-ada", text: THREAD_LIMIT_START_TEXT, runtime },
+    });
+    const runtimeInput = callsOf("startTask").at(-1)?.[0];
+    check(
+      "thread model choices require the capability and manage access and respect the thread limit",
+      oldHost.status === 400 &&
+        deniedRuntime.status === 403 &&
+        changedRuntime.status === 200 &&
+        isDeepStrictEqual(callsOf("setTaskRuntime"), [[threadSettings]]) &&
+        errorIs(runtimeStart, 409, limit) &&
+        isDynamicRecord(runtimeInput) &&
+        isDeepStrictEqual(runtimeInput.runtime, runtime),
+      [summary(oldHost), summary(deniedRuntime), summary(changedRuntime), summary(runtimeStart)],
     );
     const readTaskQuestion = (capabilities: string[]) =>
       call("POST", AGENT_TASKS_ROUTES.read, {

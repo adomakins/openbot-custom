@@ -18,6 +18,29 @@
     background-color var(--openbot-duration-hover) ease;
 }
 
+.sidebar-threads-toggle[data-count] {
+  width: auto;
+  gap: var(--openbot-space-1);
+  padding-inline: var(--openbot-space-1);
+  background: var(--openbot-hover);
+  color: var(--openbot-text-secondary);
+  opacity: 1;
+}
+
+.sidebar-threads-count {
+  font-size: var(--openbot-text-sm);
+  font-weight: var(--openbot-weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.sidebar-agent-item:has(> .sidebar-threads-toggle[data-count]) .agent-row-heading {
+  padding-inline-end: calc(var(--openbot-control-sm) + 2ch);
+}
+
+.sidebar-agent-item:has(> .sidebar-threads-toggle[data-count]) :is(.agent-row-time, .agent-row-wait-chip) {
+  display: none;
+}
+
 .sidebar-threads-toggle-icon {
   width: 16px;
   height: 16px;
@@ -145,6 +168,72 @@
   font-size: var(--openbot-text-sm);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.sidebar-thread-status {
+  max-width: 46%;
+  flex: none;
+  overflow: hidden;
+  color: var(--openbot-text-secondary);
+  font-size: var(--openbot-text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-thread-status[data-kind="waiting"] {
+  color: var(--openbot-warning-text);
+}
+
+.sidebar-thread-status[data-kind="failed"] {
+  color: var(--openbot-danger-text);
+}
+
+.sidebar-thread-row:has(.sidebar-thread-status[data-workers]) {
+  height: auto;
+  flex-wrap: wrap;
+  row-gap: 0;
+  padding-block: var(--openbot-space-1);
+}
+
+.sidebar-thread-status[data-workers] {
+  width: 100%;
+  max-width: none;
+  padding-inline-start: calc(var(--openbot-icon-md) + var(--openbot-space-2));
+}
+
+@container (max-width: 210px) {
+  .sidebar-thread-row:has(.sidebar-thread-status) {
+    height: auto;
+    flex-wrap: wrap;
+    row-gap: 0;
+    padding-block: var(--openbot-space-1);
+  }
+
+  .sidebar-thread-status {
+    width: 100%;
+    max-width: none;
+    padding-inline-start: calc(var(--openbot-icon-md) + var(--openbot-space-2));
+  }
+
+  .sidebar-agent-item:has(> .sidebar-threads-toggle[data-count]) .agent-row-title {
+    display: flex;
+  }
+
+  .sidebar-agent-item:has(> .sidebar-threads-toggle[data-count]) .agent-role-badge {
+    display: none;
+  }
+}
+
+@container (max-width: 175px) {
+  .sidebar-threads-toggle[data-count] {
+    top: 0;
+    inset-inline: var(--openbot-space-1) auto;
+    background: var(--openbot-bg-surface);
+  }
+
+  .sidebar-agent-item:has(> .sidebar-threads-toggle[data-count]) .agent-row-heading {
+    padding-inline-end: 0;
+  }
 }
 
 .sidebar-thread-more {

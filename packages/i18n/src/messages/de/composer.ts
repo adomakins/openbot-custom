@@ -2,6 +2,27 @@ import type { PartialTranslation } from "../../message";
 import type { messages as source } from "../en/composer";
 
 export const messages = {
+  "composer.desktopTab.title": "Einen Chrome-Tab nutzen",
+  "composer.desktopTab.setup":
+    "Deaktiviere die Tabfreigabe in der Custom-Erweiterung auf diesem Computer. Schreibe deine Anfrage im freien Hauptchat und wähle + und dann Einen Chrome-Tab nutzen.",
+  "composer.desktopTab.pair":
+    "Wähle einen HTTPS-Tab in Chrome aus. Schalte die Tabfreigabe in den Einstellungen der Custom-Erweiterung aus und gib diesen Code innerhalb von zwei Minuten ein. Prüfe und bestätige dort den Tab.",
+  "composer.desktopTab.wait": "Warte auf Chrome",
+  "composer.desktopTab.ready":
+    "Ein Tab ist freigegeben. Sende den Entwurf, damit der Agent für diese Anfrage Text lesen, scrollen und Details öffnen kann. Das Modell erhält den Text. Lass die Einstellungen der Erweiterung offen.",
+  "composer.desktopTab.active": "Chrome-Zugriff für diese Anfrage",
+  "composer.desktopTab.stop": "Entziehen",
+  "composer.desktopTab.failed":
+    "Kein Tab verbunden. Starte erneut mit reinem Text im freien Hauptchat und der aktuellen Custom-Erweiterung.",
+  "composer.desktopTab.busy": "Eine Anfrage wartet oder ist aktiv.",
+  "composer.desktopTab.idle": "Keine Anfrage und kein Zugriff.",
+  "composer.desktopTab.code": "Gib nur die 12 Ziffern aus deinem Desktop-Chat ein.",
+  "composer.desktopTab.connect": "Tab prüfen",
+  "composer.desktopTab.approve":
+    "Darf {agent} für eine Anfrage Text in diesem Tab lesen, scrollen und Details öffnen? Der Text geht an das Modell.",
+  "composer.desktopTab.panel":
+    "Sende den Entwurf im Desktop-Chat. Lass dieses Panel und den Tab für Website-Freigaben offen.",
+  "composer.desktopTab.ended": "Zugriff beendet oder nicht verfügbar. Nutze einen neuen Code und eine HTTPS-Seite.",
   "composer.queueEdit.body":
     "Du bearbeitest eine Nachricht in der Warteschlange. Speichere die Änderung oder brich sie ab, damit die Nachricht ausgeführt werden kann.",
   "composer.queueEdit.cancel": "Bearbeitung abbrechen",

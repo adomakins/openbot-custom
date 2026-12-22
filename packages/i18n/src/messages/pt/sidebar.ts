@@ -103,6 +103,10 @@ export const messages = {
   "sidebar.agentMenu.more": "Mais opções",
   "sidebar.agentMenu.publish": "Publicar o agente",
   "sidebar.agentMenu.copyId": "Copiar o ID",
+  "sidebar.threads.automatic": "Mostrar tópicos ativos automaticamente",
+  "sidebar.threads.description":
+    "Mostre o trabalho em andamento e os tópicos com falha abaixo de cada agente na barra lateral.",
+  "sidebar.threads.active": "Tópicos ativos: {total}",
   "sidebar.threads.label": "Tópicos de {name}",
   "sidebar.threads.show": "Mostrar tópicos",
   "sidebar.threads.hide": "Ocultar tópicos",

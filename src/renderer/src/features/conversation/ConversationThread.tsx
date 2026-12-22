@@ -40,6 +40,7 @@ import { threadReadingPlaces } from "./reading-places";
 import { useThreadSettingLinkCard } from "./SettingLinkChatCard";
 import { withQuestionContext } from "./stores/scroll-store";
 import { createThreadQuestionCard } from "./ThreadQuestionCard";
+import { ThreadRuntimeControls } from "./ThreadRuntimeControls";
 import { createTurnSteps } from "./turn-steps";
 import { createTurnStreamHold } from "./turn-stream-hold";
 import { useTurnTrace } from "./turn-trace";
@@ -115,14 +116,16 @@ export function ConversationThread() {
   const messages = createProjection<AgentMessage[]>(() => convertedMessages(), [], { key: "id" });
   const streamHeld = createTurnStreamHold(() => props.threads?.open?.activeTurnId);
   const showAcpNotes = useShowAcpNotes();
+  const threadProvider = () =>
+    props.threads?.open?.actualRuntime?.provider ?? props.threads?.open?.runtime?.provider ?? props.agent?.provider;
   const shownMessages = createMemo(() =>
     withQuestionContext(
       props.responseStyle === "natural"
-        ? naturalThreadRows(messages, props.agent?.provider, streamHeld, showAcpNotes())
-        : classicThreadRows(messages, props.agent?.provider),
+        ? naturalThreadRows(messages, threadProvider(), streamHeld, showAcpNotes())
+        : classicThreadRows(messages, threadProvider()),
       messages,
       props.prompt?.turnId,
-      (thinking) => questionContextRows(thinking, props.agent?.provider),
+      (thinking) => questionContextRows(thinking, threadProvider()),
     ),
   );
   const turnSteps = createTurnSteps({
@@ -297,6 +300,7 @@ export function ConversationThread() {
             />
           </Show>
           <AgentThreadView
+            runtimeControls={<ThreadRuntimeControls view={props} task={current().threads.open ?? null} />}
             readOnly={current().threads.readOnly}
             routineTasks={current().threads.tasks}
             loadThreadMessage={current().threads.loadThreadMessage}

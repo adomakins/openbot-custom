@@ -335,6 +335,7 @@ import {
   decodeComputerUseHighlightPlacements,
   decodeComputerUsePermissionApp,
   decodeComputerUseState,
+  decodeDesktopTab,
   decodeScreenRecordingAccess,
 } from "./computer-use-decoding";
 import {
@@ -833,6 +834,7 @@ const agentGroup = bridgeGroup(IPC_ENDPOINTS.agent, {
   stopTask: decodeVoid,
   closeTask: decodeVoid,
   reopenTask: decodeVoid,
+  setTaskRuntime: decodeVoid,
   renameTask: decodeVoid,
   deleteTask: decodeVoid,
   listTaskReads: decodeAgentTaskReadStates,
@@ -1072,6 +1074,7 @@ const openbotApi: OpenBotDesktopApi = {
     setXWayland: decodeVoid,
   }),
   computerUse: bridgeGroup(IPC_ENDPOINTS.computerUse, {
+    desktopTab: decodeDesktopTab,
     getState: decodeComputerUseState,
     setBrowserProfileAccess: decodeComputerUseState,
     hasScreenRecordingAccess: decodeScreenRecordingAccess,

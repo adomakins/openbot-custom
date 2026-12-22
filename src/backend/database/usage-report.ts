@@ -87,7 +87,12 @@ export function readUsageReport(connection: DatabaseSync, raw: HostAnalyticsInpu
     );
   const dateOf = analyticsDates(input.timeZone);
   const records = readRange("agent_usage_records");
-  const activity = readRange("agent_usage_activity");
+  const activity = readRange(`(SELECT a.*,
+    CASE WHEN a.provider='codex' AND a.kind='turn' THEN EXISTS (
+      SELECT 1 FROM agent_usage_checkpoints c, json_each(c.tokens_json) child
+      WHERE c.agent_id=a.agent_id AND c.counter_id='children:' || a.activity_id AND child.value=0
+    ) ELSE 0 END AS incomplete_children
+    FROM agent_usage_activity a)`);
   const totals = bucket();
   const days = new Map<string, Bucket>();
   for (
@@ -130,14 +135,15 @@ export function readUsageReport(connection: DatabaseSync, raw: HostAnalyticsInpu
     return { targets: [totals, day, entry.bucket, agentEntry], cell };
   };
   for (const row of records) {
-    const tokens = decodeUsageTokens(JSON.parse(requiredStringColumn(row, "tokens_json")));
+    const rawTokens = databaseRow(JSON.parse(requiredStringColumn(row, "tokens_json")));
+    const tokens = decodeUsageTokens(rawTokens);
     const scope = targets(row);
     if (scope.targets.length === 0) continue;
     const turn = JSON.stringify([row.agent_id, row.provider, row.session_id, row.turn_id]);
     const session = JSON.stringify([row.agent_id, row.provider, row.session_id]);
     const cost = recordCost(row, tokens);
-    const reported = TOKEN_KEYS.some((key) => tokens[key] !== null);
-    const incomplete = TOKEN_KEYS.some((key) => tokens[key] === null);
+    const reported = rawTokens?.child !== true && TOKEN_KEYS.some((key) => tokens[key] !== null);
+    const incomplete = rawTokens?.partial === true || TOKEN_KEYS.some((key) => tokens[key] === null);
     for (const target of scope.targets) {
       if (reported) target.usageTurns.add(turn);
       target.sessions.add(session);
@@ -164,6 +170,7 @@ export function readUsageReport(connection: DatabaseSync, raw: HostAnalyticsInpu
       const turn = JSON.stringify([row.agent_id, row.provider, row.session_id, row.turn_id]);
       const session = JSON.stringify([row.agent_id, row.provider, row.session_id]);
       for (const target of scope) {
+        if (row.incomplete_children === 1) target.values.incompleteRecords++;
         target.turns.add(turn);
         target.sessions.add(session);
       }

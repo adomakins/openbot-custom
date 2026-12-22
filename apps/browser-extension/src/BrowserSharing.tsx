@@ -35,7 +35,7 @@ function storedValue<T>(key: string, decode: (value: unknown) => T, initial: T):
 export const siteName = (origin: string) => (URL.canParse(origin) ? new URL(origin).host : origin);
 
 export function useSharingEnabled(): () => boolean {
-  return storedValue(SHARING_ENABLED_KEY, decodeSharingEnabled, true);
+  return storedValue(SHARING_ENABLED_KEY, decodeSharingEnabled, false);
 }
 
 export async function setSharingEnabled(enabled: boolean): Promise<void> {
@@ -99,7 +99,7 @@ function askTitle(ask: BrowserAsk, t: ReturnType<typeof useText>["t"]): string {
   }
 }
 
-function AskCard(props: { ask: BrowserAsk; onAnswer: (choice: AskChoice) => void }) {
+export function AskCard(props: { onceOnly?: boolean; ask: BrowserAsk; onAnswer: (choice: AskChoice) => void }) {
   const { t } = useText();
   const sensitive = () => props.ask.kind !== "site";
   return (
@@ -136,7 +136,7 @@ function AskCard(props: { ask: BrowserAsk; onAnswer: (choice: AskChoice) => void
         <Button variant="secondary" size="sm" onClick={() => props.onAnswer("deny")}>
           {t("extension.browser.ask.deny")}
         </Button>
-        <Show when={!sensitive()}>
+        <Show when={!sensitive() && !props.onceOnly}>
           <Button variant="secondary" size="sm" onClick={() => props.onAnswer("always")}>
             {t("extension.browser.ask.allowAlways")}
           </Button>

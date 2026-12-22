@@ -3151,6 +3151,7 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
       params: {
         threadId: thread.id,
         turn: { id: turn.id, status: "inProgress" },
+        ...(this.provider === "antigravity" ? { model: thread.currentModelId } : {}),
         ...(unprompted || wake ? { unprompted: true } : {}),
       },
     });
@@ -3216,8 +3217,10 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
         sent = yield* this.#sendAfterStaleSession(thread, turn, params, send);
       let response = providerResult(sent);
       if (!thread.transport) this.#promptAnswered = true;
-      while (providerResult(yield* Effect.result(this.#leaveOutFailedMcpServer(thread, turn, response, params))))
+      while (providerResult(yield* Effect.result(this.#leaveOutFailedMcpServer(thread, turn, response, params)))) {
+        this.#reportPromptUsage(thread, turn, response);
         response = providerResult(yield* send());
+      }
       if (thread.activeTurn !== turn || turn.completing) return;
       if (
         turn.stallCancel !== null &&
@@ -3519,14 +3522,15 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
 
   #reportPromptUsage(thread: AcpThread, turn: AcpTurn, response: PromptResponse): void {
     const usage = this.#flavor.promptUsage ? this.#flavor.promptUsage(response) : response.usage;
-    if (!usage) return;
     const subagentUsage = this.#flavor.subagentUsage?.(this.options.argv, thread.id) ?? [];
+    if (!usage && !subagentUsage.length) return;
     this.emit("notification", {
       method: "openbot/usage",
       params: {
         threadId: thread.id,
         turnId: turn.id,
         promptId: randomUUID(),
+        model: thread.currentModelId,
         usage,
         ...(subagentUsage.length === 0 ? {} : { subagentUsage }),
         ...(turn.reportedCost === null ? {} : { cost: turn.reportedCost }),

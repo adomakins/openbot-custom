@@ -648,6 +648,28 @@
   color: var(--openbot-danger-text);
 }
 
+.agent-thread-runtime {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--openbot-space-2);
+  padding: var(--openbot-space-1) var(--openbot-space-3);
+  color: var(--openbot-text-muted);
+  font-size: var(--openbot-text-sm);
+  line-height: var(--openbot-leading-sm);
+  overflow-wrap: anywhere;
+}
+
+.agent-thread-runtime [role="status"] {
+  min-width: 0;
+  text-align: center;
+}
+
+.agent-thread-runtime [data-fallback="true"] {
+  color: var(--openbot-text-primary);
+}
+
 .agent-thread-origin {
   margin: 0;
   padding-top: var(--openbot-chat-entry-gap);

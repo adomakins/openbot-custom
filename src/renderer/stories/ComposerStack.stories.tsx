@@ -272,3 +272,22 @@ function ComposerStackPlayground() {
 }
 
 export const Playground: Story = { render: () => <ComposerStackPlayground /> };
+
+function desktopTabDemo({ api }: MockOpenBotControls) {
+  let state: "idle" | "ready" | "active" = "idle";
+  api.computerUse.desktopTab = async (input) => {
+    if (input.action === "prepare") {
+      state = "ready";
+      return { state: "pairing", ticket: "story", code: "000000000000" };
+    }
+    if (input.action === "revoke") state = "idle";
+    if (input.action === "send" && state === "ready") {
+      state = "active";
+      return { state: "sent" };
+    }
+    if (input.action === "status" && !input.ticket && state !== "idle") return { state: "busy" };
+    return { state };
+  };
+}
+
+export const DesktopTabDraft: Story = { render: () => <PrototypeApp setup={desktopTabDemo} /> };

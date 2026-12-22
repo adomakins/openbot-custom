@@ -30,6 +30,8 @@ export const messages = defineMessages("usage", {
   "usage.knownTokens": "Known tokens without cache reads",
   "usage.cacheHitRate.summary": "{rate} cache hit rate",
   "usage.missingUsage": "Some turns with {providers} have no token data. These totals do not include them.",
+  "usage.partial":
+    "Partial data · Turns without usage {missingUsage} · Incomplete records {incomplete} · Records without a cost estimate {unpriced}",
   "usage.provider.shareOfCost": "{share} of known cost",
   "usage.provider.shareOfTokens": "{share} of known tokens",
   "usage.dailyCost": "Daily cost",

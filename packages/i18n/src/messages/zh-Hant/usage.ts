@@ -33,6 +33,7 @@ export const messages = {
   "usage.knownTokens": "已知 Token（不含快取讀取）",
   "usage.cacheHitRate.summary": "快取命中率 {rate}",
   "usage.missingUsage": "{providers} 的部分輪對話沒有 token 資料，這些總計不包含它們。",
+  "usage.partial": "資料不完整：{missingUsage} 輪沒有用量，{incomplete} 條記錄不完整，{unpriced} 條記錄沒有費用估算。",
   "usage.provider.shareOfCost": "已知費用中佔 {share}",
   "usage.provider.shareOfTokens": "佔已知 Token 的 {share}",
   "usage.dailyCost": "每天的費用",

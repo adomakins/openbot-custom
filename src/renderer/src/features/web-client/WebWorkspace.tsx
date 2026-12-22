@@ -3297,6 +3297,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
     if (!agent || !current?.tasks.available()) return undefined;
     return conversationThreads({
       canChat: canChatWithAgent(agent.id),
+      canManage: deletesAnyAgentMessage(agent.id),
       agent: { id: agent.id, updatedAt: agent.updatedAt ?? agent.time },
       tasks: current.tasks,
       tabs: current.tabs,

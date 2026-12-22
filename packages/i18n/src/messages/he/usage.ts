@@ -31,6 +31,8 @@ export const messages = {
   "usage.knownTokens": "אסימונים ידועים ללא קריאות מטמון",
   "usage.cacheHitRate.summary": "שיעור פגיעות במטמון {rate}",
   "usage.missingUsage": "לחלק מהתורות עם {providers} אין נתוני אסימונים. הסכומים האלה לא כוללים אותן.",
+  "usage.partial":
+    "נתונים חלקיים: {missingUsage} תורות ללא נתוני שימוש, {incomplete} רשומות חלקיות, {unpriced} רשומות ללא הערכת עלות.",
   "usage.provider.shareOfCost": "{share} מהעלות הידועה",
   "usage.provider.shareOfTokens": "{share} מהאסימונים הידועים",
   "usage.dailyCost": "עלות יומית",

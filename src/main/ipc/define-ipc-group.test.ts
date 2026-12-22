@@ -162,6 +162,7 @@ it("only accepts browser profile access changes from the main frame of the main 
   registerIpcGroup(
     "computerUse",
     computerUseIpcHandlers({
+      desktopTab: async () => ({ state: "idle" }),
       cuaDriver: { state: () => Effect.succeed(state), setBrowserProfileAccess: change },
       mainRendererIds: () => new Set([7]),
       hasScreenRecordingAccess: () => true,
@@ -184,6 +185,13 @@ it("only accepts browser profile access changes from the main frame of the main 
   expect(() => invoke({ ...event, sender: { mainFrame, id: 8 } }, "true")).toThrow("Expected the main window.");
   expect(() => invoke({ ...event, senderFrame: { ...mainFrame } }, true)).toThrow("Expected the main window.");
   expect(() => invoke(event, "true")).toThrow("Expected browser profile access.");
+  const tab = registrations.get("computer-use:desktop-tab");
+  if (!tab) throw new Error("Missing desktop tab handler.");
+  expect(() => tab({ ...event, sender: { mainFrame, id: 8 } }, {})).toThrow("Expected the main window.");
+  expect(() => tab({ ...event, senderFrame: { ...mainFrame } }, {})).toThrow("Expected the main window.");
+  expect(() => tab(event, { action: "send" })).toThrow();
+  expect(() => tab(event, { action: "prepare", agentId: "a", threadId: "t", text: "" })).toThrow();
+  expect(await tab(event, { action: "status" })).toEqual({ state: "idle" });
   expect(change).not.toHaveBeenCalled();
   await invoke(event, true);
   expect(change).toHaveBeenCalledWith(true);

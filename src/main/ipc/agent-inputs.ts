@@ -48,6 +48,7 @@ import {
   isRoutineEndTime,
   isRoutineSchedule,
   isSpeechVoice,
+  isThreadRuntime,
   type ListArchivedAgentTasksInput,
   type ListChannelRoutineRunsInput,
   type ListRoutineRunsInput,
@@ -87,6 +88,7 @@ import {
   type SetChannelImageInput,
   type SetMessagePinnedInput,
   type SetMessageReactionInput,
+  type SetTaskRuntimeInput,
   type SidebarLayoutAction,
   SPREADSHEET_CELL_LIMITS,
   SPREADSHEET_PREVIEW_LIMITS,
@@ -666,13 +668,22 @@ export function parseSendMessage(value: unknown): SendMessageInput {
   };
 }
 
+export function parseSetTaskRuntime(value: unknown): SetTaskRuntimeInput {
+  if (!isObject(value) || (value.runtime !== null && !isThreadRuntime(value.runtime)))
+    throw new Error("Invalid thread runtime.");
+  return { ...parseAgentTask(value), runtime: value.runtime };
+}
+
 export function parseStartAgentTask(value: unknown): StartAgentTaskInput {
+  if (!isObject(value) || (value.runtime !== undefined && !isThreadRuntime(value.runtime)))
+    throw new Error("Invalid thread runtime.");
   const { agentId, text, attachmentDraftIds, clientMessageId } = parseSendMessage(value);
   if (!text.trim() && !attachmentDraftIds?.length)
     throw new Error(sourceText("error.agent.messageOrAttachmentRequired"));
   return {
     agentId,
     text,
+    ...(value.runtime ? { runtime: value.runtime } : {}),
     ...(attachmentDraftIds ? { attachmentDraftIds } : {}),
     ...(clientMessageId ? { clientMessageId } : {}),
   };

@@ -22,6 +22,8 @@ import {
   conversationSubagentsText,
   isAgentAnswer,
   isAgentContextCategories,
+  isAgentModel,
+  isReasoningEffort,
   isTurnRetryWait,
   latestTurnAnswer,
   NO_ANSWER_NOTICE_ITEM_TYPE,
@@ -29,6 +31,7 @@ import {
   PLAN_STOPPED_ID_SUFFIX,
   type QueueDelivery,
   SIGN_IN_FAILURE_ITEM_TYPE_PREFIX,
+  type ThreadRuntime,
   TURN_FAILURE_NOTICE_ITEM_TYPE,
   type TurnRetryWait,
   withDashboardPageLinkTitles,
@@ -74,6 +77,7 @@ import type { AgentMemories } from "./agent-memories";
 import { answerFilePaths } from "./answer-file-paths";
 import type { AttentionBrowserHost, AttentionRegistry, CodexSubagentParent } from "./attention-registry";
 import type { BrowserUploadTarget } from "./browser-uploads";
+import { CodexUsage } from "./codex-usage";
 import { type ContextCompaction, compactsOnRequest } from "./context-compaction";
 import type { ConversationRuntime } from "./conversation-runtime";
 import { HANDOFF_START } from "./delivery-content";
@@ -367,6 +371,8 @@ export interface TurnHooks {
   ): Effect.Effect<"requeue" | "scheduled" | "stop" | false>;
   quietRoutineDelivery(deliveryId: string): boolean;
   taskForThread(threadId: string): string | null;
+  taskOverridden(threadId: string): boolean;
+  taskRuntime(threadId: string, runtime: ThreadRuntime): void;
   inMessagingLane(agentId: string, threadId: string): boolean;
   promptSuggestions?(): boolean;
   isRoutineThread(threadId: string): boolean;
@@ -588,6 +594,7 @@ export class TurnLifecycle {
   readonly #channelResultNotes = new Map<string, Set<string>>();
   readonly #completingTurns = new Set<string>();
   readonly #lastEventAt = new Map<string, number>();
+  readonly #codexUsage = new WeakMap<AgentClient, CodexUsage>();
   readonly #codexChildren = new Map<string, CodexSubagentParent>();
   readonly #codexChildTurns = new Map<string, { turnId: string; client: AgentClient }>();
   readonly #subagentTurns = new Map<string, Set<string>>();
@@ -2154,20 +2161,50 @@ export class TurnLifecycle {
     const params = notification.params;
     const { threadId, agentId } = this.#noteEvent(params);
 
+    const method = notification.method;
+    const item = getRecord(params, "item");
+    const link =
+      source.provider === "codex" &&
+      (method === "item/started" || method === "item/completed") &&
+      (item?.type === "subAgentActivity" || item?.type === "collabAgentToolCall");
     if (
       threadId &&
-      agentId &&
-      ["turn/started", "thread/tokenUsage/updated", "openbot/usage", "model/rerouted"].includes(notification.method)
+      (link || ["turn/started", "thread/tokenUsage/updated", "openbot/usage", "model/rerouted"].includes(method))
     ) {
-      if (notification.method === "openbot/usage" && isRecord(params) && typeof params.turnId === "string")
-        this.#traces.observeModelRequests(params.turnId, params.modelRequests);
-      const usage = this.#usageSession(agentId, threadId, source);
-      if (usage) {
-        try {
-          collectProviderUsage(this.#store.database.usage, usage.agent, usage.session, notification.method, params);
-        } catch {
-          this.#hooks.emitError("usage_collection_failed", new Error("Usage data could not be saved."), agentId);
+      const turnId = getString(params, "turnId") ?? getString(getRecord(params, "turn"), "id");
+      if (method === "openbot/usage" && isRecord(params) && turnId)
+        this.#traces.observeModelRequests(turnId, params.modelRequests);
+      try {
+        const found = agentId ? this.#usageSession(agentId, threadId, source) : undefined;
+        const usage = this.#store.database.usage;
+        if (source.provider === "codex" && (link || !agentId)) {
+          const router = this.#codexUsage.get(source) ?? new CodexUsage();
+          this.#codexUsage.set(source, router);
+          router.observe(
+            usage,
+            method,
+            params,
+            found && turnId ? { agentId: found.agent.id, sessionId: found.session.id, turnId } : null,
+          );
         }
+        if (found && !link) {
+          const { agent, session } = found;
+          const model =
+            (turnId && this.#hooks.turnModel(agent.id, turnId)) || ("model" in session && session.model) || agent.model;
+          collectProviderUsage(usage, { id: agent.id, model }, session, method, params);
+          if (method === "turn/started" || method === "model/rerouted") {
+            const id = this.#conversation.publicThreadId(agent.id, threadId);
+            const actual = method === "model/rerouted" ? getString(params, "toModel") : model;
+            if (this.#conversation.isTaskThread(id) && isAgentModel(actual))
+              this.#hooks.taskRuntime(id, {
+                provider: source.provider,
+                model: actual,
+                reasoningEffort: agent.reasoningEffort,
+              });
+          }
+        }
+      } catch {
+        this.#hooks.emitError("usage_collection_failed", new Error("Usage data could not be saved."), agentId);
       }
     }
 
@@ -3443,7 +3480,9 @@ export class TurnLifecycle {
             reportedError ?? "",
           )
         : null;
-      const limited = status === "failed" && this.#limitedTurns.has(turnId);
+      const runtimeThread = this.#conversation.publicThreadId(agentId, threadId);
+      const fixedRuntime = this.#conversation.isTaskThread(runtimeThread) && this.#hooks.taskOverridden(runtimeThread);
+      const limited = !fixedRuntime && status === "failed" && this.#limitedTurns.has(turnId);
       const resetsAt = this.#limitedTurns.get(turnId) ?? null;
       this.#limitedTurns.delete(turnId);
       const failover = this.#failoverTurns.get(turnId);
@@ -3589,6 +3628,7 @@ export class TurnLifecycle {
         ((mayRunAgain || failedAfterWork) && this.#hooks.mayFailOver(agentId)) ||
         (spentAfterWork && this.#hooks.mayContinueOnBackup(agentId));
       const movesToBackup =
+        !fixedRuntime &&
         (mayRunAgain || mayContinue) &&
         failedKey !== null &&
         deliveries.length > 0 &&
@@ -3742,6 +3782,7 @@ export class TurnLifecycle {
       if (
         failover &&
         failedKey !== null &&
+        !fixedRuntime &&
         ((mayRunAgain && taskTurn && this.#hooks.mayFailOver(agentId)) ||
           (channelTask && channelRetry !== "scheduled" && backupTakes()) ||
           answeredOnly)
@@ -3761,7 +3802,7 @@ export class TurnLifecycle {
       else if (compactionFailure && status === "failed" && !failover)
         this.#showFailoverError(agentId, threadId, compactionFailure);
       if (limited) yield* this.#usageLimits.reached(agentId, resetsAt, model, run);
-      else if (status === "completed")
+      else if (!fixedRuntime && status === "completed")
         yield* this.#usageLimits.completed(
           agentId,
           model,
@@ -4852,7 +4893,13 @@ export class TurnLifecycle {
       (this.#conversation.isRoutineSession(threadId)
         ? { id: `routine:${threadId}`, provider: source.provider, createdAt: new Date().toISOString() }
         : undefined);
-    return session ? { agent, session } : undefined;
+    if (!session) return undefined;
+    if ("model" in session && this.#conversation.isTaskThread(session.threadId) && isReasoningEffort(session.effort))
+      return {
+        agent: { ...agent, provider: source.provider, model: session.model, reasoningEffort: session.effort },
+        session,
+      };
+    return { agent, session };
   }
 
   readonly #recordSkillLoads = Effect.fn("TurnLifecycle.recordSkillLoads")(function* (

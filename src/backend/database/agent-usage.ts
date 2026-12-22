@@ -44,6 +44,12 @@ export interface UsageSample {
   costCounterId?: string;
   zeroCostUnpriced?: boolean;
   skipEmpty?: boolean;
+  priceModel?: string;
+  minimum?: UsageTokens | null;
+  rebase?: boolean;
+  resultId?: string | null;
+  child?: boolean;
+  partial?: boolean;
 }
 
 export interface SkillLoadSample {
@@ -114,10 +120,27 @@ export class AgentUsage {
     return row ? requiredStringColumn(row, "model") : null;
   }
 
+  expectChild(agentId: string, sessionId: string, turnId: string, counterId: string): void {
+    const path = childPath(counterId);
+    this.#core.connection
+      .prepare(`INSERT INTO agent_usage_checkpoints VALUES (?, ?, json_insert('{}',?,0))
+    ON CONFLICT(agent_id,counter_id) DO UPDATE SET tokens_json=json_insert(tokens_json,?,0)
+    WHERE json_extract(tokens_json,?) IS NULL`)
+      .run(agentId, `children:turn:${sessionId}:${turnId}`, path, path, path);
+  }
+
   record(sample: UsageSample): void {
     const tokens = decodeUsageTokens(sample.tokens);
     const digest = createHash("sha256")
-      .update(JSON.stringify([sample.counterId, sample.turnId, tokens, sample.reportedCost]))
+      .update(
+        JSON.stringify([
+          sample.counterId,
+          sample.turnId,
+          tokens,
+          sample.reportedCost,
+          ...(sample.resultId ? [sample.resultId] : []),
+        ]),
+      )
       .digest("hex");
     this.#core.dispatch(
       `analytics:${sample.agentId}:${digest}`,
@@ -154,12 +177,14 @@ export class AgentUsage {
               ? previousCost
               : null
             : Math.max(sample.reportedCost, typeof previousCost === "number" ? previousCost : 0);
-        const before = previous
-          ? decodeUsageTokens(JSON.parse(requiredStringColumn(previous, "tokens_json")))
-          : sample.baseline
-            ? null
-            : (sample.previousTokens ?? null);
+        const before =
+          previous && !sample.rebase
+            ? decodeUsageTokens(JSON.parse(requiredStringColumn(previous, "tokens_json")))
+            : sample.baseline
+              ? null
+              : (sample.previousTokens ?? null);
         const delta: UsageTokens = { ...tokens };
+        let corrected = false;
         for (const key of TOKEN_KEYS) {
           const current = tokens[key];
           const prior = before?.[key];
@@ -169,14 +194,22 @@ export class AgentUsage {
               : prior === undefined
                 ? current
                 : Math.max(0, current - (prior ?? 0));
-          if (prior !== null && prior !== undefined) tokens[key] = current === null ? prior : Math.max(current, prior);
+          const minimum = sample.minimum?.[key];
+          if (minimum != null && (delta[key] === null || minimum > delta[key])) {
+            delta[key] = minimum;
+            tokens[key] = (prior ?? 0) + minimum;
+            corrected = true;
+          } else if (prior !== null && prior !== undefined)
+            tokens[key] = current === null ? prior : Math.max(current, prior);
         }
         db.prepare(
           "INSERT INTO agent_usage_checkpoints VALUES (?, ?, ?) ON CONFLICT(agent_id, counter_id) DO UPDATE SET tokens_json = excluded.tokens_json",
         ).run(
           sample.agentId,
           sample.counterId,
-          JSON.stringify(sample.costCounterId ? tokens : { ...tokens, reportedCost }),
+          JSON.stringify(
+            sample.costCounterId ? tokens : { ...tokens, reportedCost, ...(corrected ? { corrected: true } : {}) },
+          ),
         );
         const costStartUnknown =
           sample.costCounterId && sample.reportedCost != null && typeof previousCost !== "number"
@@ -192,9 +225,22 @@ export class AgentUsage {
           ).run(sample.agentId, sample.costCounterId, JSON.stringify({ reportedCost }));
         if ((!before && sample.baseline) || sample.turnId === "baseline") return null;
         if (sample.skipEmpty && TOKEN_KEYS.every((key) => !delta[key])) return null;
+        if (sample.child && sample.provider === "codex") {
+          const path = childPath(sample.counterId);
+          db.prepare(`UPDATE agent_usage_checkpoints SET tokens_json=json_set(tokens_json,?,1)
+            WHERE agent_id=? AND counter_id=? AND json_extract(tokens_json,?)=0`).run(
+            path,
+            sample.agentId,
+            `children:turn:${sample.sessionId}:${sample.turnId}`,
+            path,
+          );
+        }
         const reportedDelta =
           sample.reportedCost === undefined ||
           sample.reportedCost === null ||
+          sample.rebase ||
+          corrected ||
+          previousValue?.corrected === true ||
           costStartUnknown ||
           (!sample.costCounterId && before && typeof previousCost !== "number")
             ? null
@@ -214,7 +260,7 @@ export class AgentUsage {
           reported ??
           estimateUsageCost(
             sample.provider,
-            sample.model,
+            sample.priceModel ?? sample.model,
             delta,
             sample.lastRequestInputTokens ?? null,
             sample.requestTokens ?? null,
@@ -228,7 +274,11 @@ export class AgentUsage {
           sample.provider,
           sample.model,
           occurredAt,
-          JSON.stringify(delta),
+          JSON.stringify({
+            ...delta,
+            ...(sample.child ? { child: true } : {}),
+            ...(sample.partial || corrected ? { partial: true } : {}),
+          }),
           estimate.cost,
           estimate.basis,
           new Date().toISOString(),
@@ -440,6 +490,10 @@ export function recordUsageMessage(
     message.createdAt,
     message.createdAt,
   );
+}
+
+function childPath(counterId: string) {
+  return `$.child${createHash("sha256").update(counterId).digest("hex")}`;
 }
 
 function reportedCostBasis(provider: string) {

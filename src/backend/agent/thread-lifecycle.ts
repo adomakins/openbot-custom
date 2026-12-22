@@ -530,7 +530,9 @@ export class ThreadLifecycle {
       executionThreadId ?? (yield* this.#store.ensureThreadId(agent.id).pipe(toThreadOperationFailed));
     if (executionThreadId) this.#conversation.registerExecutionThread(agent.id, executionThreadId);
     const { currentAgent, session } = yield* threadStep(() => ({
-      currentAgent: this.#store.list().find((candidate) => candidate.id === agent.id) ?? agent,
+      currentAgent: executionThreadId
+        ? agent
+        : (this.#store.list().find((candidate) => candidate.id === agent.id) ?? agent),
       session: this.#store.database.activeProviderSession(publicThreadId, agent.provider),
     }));
     if (session) {
@@ -540,7 +542,11 @@ export class ThreadLifecycle {
       );
       if (Result.isSuccess(handoff)) this.#pendingHandoffs.set(session.externalSessionId, handoff.success);
       else if (!missingSessionFile(handoff.failure.cause)) return yield* handoff.failure;
-      if (!(yield* this.#hasCurrentSessionTools(currentAgent, client, session.externalSessionId))) {
+      if (
+        (this.#conversation.isTaskThread(publicThreadId) &&
+          (session.model !== currentAgent.model || session.effort !== currentAgent.reasoningEffort)) ||
+        !(yield* this.#hasCurrentSessionTools(currentAgent, client, session.externalSessionId))
+      ) {
         const replacement = yield* this.startProviderThread(
           currentAgent,
           client,

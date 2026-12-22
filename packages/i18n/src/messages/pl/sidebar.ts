@@ -120,6 +120,10 @@ export const messages = {
   "sidebar.agentMenu.more": "Więcej",
   "sidebar.agentMenu.publish": "Opublikuj agenta",
   "sidebar.agentMenu.copyId": "Kopiuj ID",
+  "sidebar.threads.automatic": "Automatycznie pokazuj aktywne wątki",
+  "sidebar.threads.description":
+    "Pokazuj trwające zadania i wątki zakończone błędem pod każdym agentem na pasku bocznym.",
+  "sidebar.threads.active": "Aktywne wątki: {total}",
   "sidebar.threads.label": "Wątki: {name}",
   "sidebar.threads.show": "Pokaż wątki",
   "sidebar.threads.hide": "Ukryj wątki",

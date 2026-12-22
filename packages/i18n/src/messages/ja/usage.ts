@@ -32,6 +32,8 @@ export const messages = {
   "usage.knownTokens": "既知のトークン (キャッシュ読み取りを除く)",
   "usage.cacheHitRate.summary": "キャッシュヒット率 {rate}",
   "usage.missingUsage": "{providers} の一部のターンにはトークンのデータがありません。この合計には含まれません。",
+  "usage.partial":
+    "一部のデータのみです: 使用量のないターン {missingUsage} 件、不完全な記録 {incomplete} 件、コスト推定のない記録 {unpriced} 件。",
   "usage.provider.shareOfCost": "既知のコストの {share}",
   "usage.provider.shareOfTokens": "既知のトークンの {share}",
   "usage.dailyCost": "日別のコスト",

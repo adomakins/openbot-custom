@@ -1,4 +1,4 @@
-import { type AgentTasksSnapshot, isAgentTasksSnapshot } from "../ipc-agent-tasks";
+import { type AgentTasksSnapshot, isAgentTasksSnapshot, isThreadRuntime } from "../ipc-agent-tasks";
 import { type ConversationSnapshot, isConversationSnapshot } from "../ipc-conversations";
 import { copyJsonValue } from "../json-value";
 import { isDynamicRecord } from "../runtime-values";
@@ -56,6 +56,11 @@ const queuedMessages: AdminDecoder = (input) => {
   if (!Array.isArray(input)) throw new Error("Invalid agent task queue.");
   return input.slice(0, 1_000).map(queuedMessage);
 };
+export const threadRuntimeCodec: AdminDecoder = (input) => {
+  if (!isThreadRuntime(input)) throw new Error("Invalid thread runtime.");
+  return { ...input };
+};
+
 export const agentTaskCodec = fields(
   {
     id: identifier,
@@ -76,7 +81,7 @@ export const agentTaskCodec = fields(
     updatedAt: time,
     closedAt: nullable(time),
   },
-  { naming: boolean, liveMeeting: boolean },
+  { naming: boolean, liveMeeting: boolean, runtime: threadRuntimeCodec, actualRuntime: threadRuntimeCodec },
 );
 const snapshot = fields({ agentId: identifier, tasks: list(agentTaskCodec, 50), limit: taskLimit });
 const conversation: AdminDecoder = (input) => {

@@ -31,6 +31,8 @@ export const messages = {
   "usage.knownTokens": "확인된 토큰(캐시 읽기 제외)",
   "usage.cacheHitRate.summary": "캐시 적중률 {rate}",
   "usage.missingUsage": "{providers}의 일부 턴에는 토큰 데이터가 없어요. 이 합계에는 포함되지 않아요.",
+  "usage.partial":
+    "일부 데이터만 있어요: 사용량이 없는 턴 {missingUsage}개, 불완전한 기록 {incomplete}개, 비용 추정치가 없는 기록 {unpriced}개.",
   "usage.provider.shareOfCost": "확인된 비용의 {share}",
   "usage.provider.shareOfTokens": "확인된 토큰의 {share}",
   "usage.dailyCost": "일별 비용",

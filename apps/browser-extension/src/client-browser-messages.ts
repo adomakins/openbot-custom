@@ -6,6 +6,7 @@ import {
   clientBrowserCommandEvent,
 } from "@openbot/contracts/team-protocol/client-browser-v1";
 
+export const DESKTOP_GUARD_MESSAGE = "openbot-desktop-tab-guard";
 export const BROWSER_RUN_MESSAGE = "openbot-browser-run";
 export const BROWSER_PRESENCE_MESSAGE = "openbot-browser-presence";
 export const BROWSER_CHANGED_MESSAGE = "openbot-browser-changed";
@@ -113,7 +114,7 @@ export interface PresenceAck {
 }
 
 export function decodeSharingEnabled(value: unknown): boolean {
-  return value !== false;
+  return value === true;
 }
 
 export function decodeSharingGroupId(value: unknown): number | null {

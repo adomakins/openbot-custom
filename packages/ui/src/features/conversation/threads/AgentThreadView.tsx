@@ -270,6 +270,7 @@ export interface AgentThreadViewProps {
   context?: ContextUsageView | undefined;
   onCompactContext?: (() => Promise<void>) | undefined;
   waitsForAnswer?: boolean | undefined;
+  runtimeControls?: JSX.Element | undefined;
   attention?: JSX.Element | undefined;
   olderMessages?: AgentThreadOlderMessages | undefined;
   newerMessages?: AgentThreadOlderMessages | undefined;
@@ -1276,6 +1277,7 @@ export function AgentThreadView(props: AgentThreadViewProps) {
           </Show>
         </div>
       </section>
+      {props.runtimeControls}
       <div class="composer-wrap" hidden={!canSend()}>
         <div class="composer-stack">
           <ComposerStackCard when={failed()}>

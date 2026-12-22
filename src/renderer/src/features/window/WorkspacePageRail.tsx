@@ -164,8 +164,12 @@ export function WorkspacePageRail(props: { hidden: boolean }) {
     ),
   );
   const creditMove = createRailCreditMove(creditWallet);
+  const showCreditsShortcut = () => {
+    const info = platform.appInfo();
+    return info !== null && info.name !== "OpenBot Custom" && windowPage.creditsAvailable();
+  };
   function creditsRailAction(): (() => void) | undefined {
-    if (!windowPage.creditsAvailable()) return undefined;
+    if (!showCreditsShortcut()) return undefined;
     return () => {
       const menu = windowPage.creditsMenu();
       const server = activeServer();
@@ -175,7 +179,7 @@ export function WorkspacePageRail(props: { hidden: boolean }) {
   }
   const creditAgents = createCreditAgentsRail({
     server: activeServer,
-    shown: () => windowPage.creditsAvailable(),
+    shown: showCreditsShortcut,
     calls: window.openbot.hostAdmin,
     asks: {
       readMuted: (serverId) => window.openbot.agent.readCreditsAskMuted(serverId),

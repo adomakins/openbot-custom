@@ -10,13 +10,18 @@ import {
 } from "@openbot/contracts/ipc";
 import { type DynamicRecord, isString } from "@openbot/contracts/runtime-values";
 import { AGENT_TASKS_CAPABILITY, AGENT_TASKS_ROUTES } from "@openbot/contracts/team-protocol/agent-tasks-v1";
+import { AGENT_THREAD_FILES_CAPABILITY } from "@openbot/contracts/team-protocol/agent-thread-files-v1";
 import { AGENT_THREAD_NAMING_CAPABILITY } from "@openbot/contracts/team-protocol/agent-thread-naming-v1";
+import {
+  AGENT_THREAD_RUNTIME_CAPABILITY,
+  AGENT_THREAD_RUNTIME_ROUTES,
+} from "@openbot/contracts/team-protocol/agent-thread-runtime-v1";
 import { AGENT_MEET_RECOVERY_CAPABILITY } from "@openbot/contracts/team-protocol/current";
 import { QUEUE_HOLD_SIGN_IN_CAPABILITY } from "@openbot/contracts/team-protocol/queue-hold-v1";
 import { ROUTINE_CARDS_CAPABILITY, ROUTINE_CARDS_ROUTES } from "@openbot/contracts/team-protocol/routine-cards-v1";
 import { sourceText } from "@openbot/i18n/source";
 import { runCauseEffect } from "../../backend/effect-boundary";
-import { parseStopRoutineRun } from "../ipc/agent-inputs";
+import { parseSetTaskRuntime, parseStartAgentTask, parseStopRoutineRun } from "../ipc/agent-inputs";
 import type { TeamApiAgentTasks } from "./dependencies";
 import { HttpError } from "./http-error";
 import { countSentMessage, type RouteOutcome, type TeamApiRequestContext } from "./request-context";
@@ -30,12 +35,16 @@ import {
 } from "./request-helpers";
 
 export function agentTaskWire(task: AgentTask, capabilities: ReadonlySet<string>): AgentTask {
-  const { naming, liveMeeting, routineId, routineThreadOpened, activeRoutineCards, ...rest } = task;
+  const { runtime, actualRuntime, naming, liveMeeting, routineId, routineThreadOpened, activeRoutineCards, ...rest } =
+    task;
   const held = task.hold === "sign-in" && !capabilities.has(QUEUE_HOLD_SIGN_IN_CAPABILITY);
   const named = naming === true && capabilities.has(AGENT_THREAD_NAMING_CAPABILITY);
   const meeting = liveMeeting === true && capabilities.has(AGENT_MEET_RECOVERY_CAPABILITY);
   return {
     ...rest,
+    ...(capabilities.has(AGENT_THREAD_RUNTIME_CAPABILITY)
+      ? { ...(runtime ? { runtime } : {}), ...(actualRuntime ? { actualRuntime } : {}) }
+      : {}),
     ...(routineId && capabilities.has(ROUTINE_CARDS_CAPABILITY)
       ? {
           routineId,
@@ -96,13 +105,30 @@ export async function routeAgentTasks(
   hiddenAgentIds: ReadonlySet<string>,
 ): Promise<RouteOutcome> {
   const { method, url, capabilities, request, json, member } = context;
-  if (method !== "POST" || !Object.values(AGENT_TASKS_ROUTES).some((path) => path === url.pathname)) return "unmatched";
+  const runtimeRoute = Object.values(AGENT_THREAD_RUNTIME_ROUTES).some((path) => path === url.pathname);
+  if (method !== "POST" || (!runtimeRoute && !Object.values(AGENT_TASKS_ROUTES).some((path) => path === url.pathname)))
+    return "unmatched";
   if (!tasks || !capabilities.has(AGENT_TASKS_CAPABILITY))
     throw new HttpError(400, sourceText("error.backend.threadRemoteUnsupported"));
   const body = await readJson(request);
   const agentId = stringField(body, "agentId");
   if (hiddenAgentIds.has(agentId)) throw new HttpError(404, sourceText("error.team.agentNotFound"));
   requireListedAgent(tasks, agentId);
+  if (runtimeRoute) {
+    if (!capabilities.has(AGENT_THREAD_RUNTIME_CAPABILITY))
+      throw new HttpError(400, sourceText("error.backend.threadRemoteUnsupported"));
+    requireAgentLevel(context, agentId, "manage");
+    if (url.pathname === AGENT_THREAD_RUNTIME_ROUTES.set) {
+      tasks.setTaskRuntime(parseSetTaskRuntime(body));
+      return json(200, {});
+    }
+    const input = parseStartAgentTask(body);
+    if (input.attachmentDraftIds?.length && !capabilities.has(AGENT_THREAD_FILES_CAPABILITY))
+      throw new HttpError(400, sourceText("error.backend.threadRemoteUnsupported"));
+    if (!input.runtime) throw new HttpError(400, sourceText("error.agent.modelUnavailable"));
+    const task = await runCauseEffect(tasks.startTask(input, memberSender(member), undefined, context.fromChrome));
+    return json(200, agentTaskWire(countSentMessage(context, body, task), capabilities));
+  }
   if (url.pathname === AGENT_TASKS_ROUTES.list) {
     const snapshot = agentTasksWireSnapshot(tasks.listTasks(agentId), capabilities, tasks, member.id);
     if (capabilities.has(ROUTINE_CARDS_CAPABILITY) && context.agentLevel(agentId) === "view") snapshot.readOnly = true;

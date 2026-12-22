@@ -35,6 +35,7 @@ import {
   type AgentContextCategoryUsage,
   agentProviderName,
   defaultProviderModel,
+  isAgentModel,
   isTurnRetryWait,
   type TurnRetryWait,
 } from "@openbot/contracts/ipc";
@@ -427,7 +428,8 @@ interface ActiveTurn {
   thinkingSnapshotCounts: Map<string, number>;
   thinkingSnapshots: Set<string>;
   assistantMessages: Map<string, string>;
-  requestUsage: Map<string, { model: string; usage: unknown }>;
+  requestUsage: Map<string, ClaudeRequest>;
+  streams: Map<string, string>;
   toolCalls: Map<
     string,
     {
@@ -723,6 +725,7 @@ interface ClaudeStreamMessage {
   errors?: string[];
   terminal_reason?: string;
   modelUsage?: unknown;
+  usage?: unknown;
   status?: unknown;
   compact_result?: unknown;
   compact_metadata?: unknown;
@@ -2892,6 +2895,7 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
       thinkingSnapshots: new Set<string>(),
       assistantMessages: new Map<string, string>(),
       requestUsage: new Map(),
+      streams: new Map(),
       toolCalls: new Map(),
       usageLimit: null,
       ranTools: false,
@@ -2936,6 +2940,7 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
       params: {
         threadId: runtime.id,
         turn: { id: turnId, status: "inProgress" },
+        requestedModel: runtime.config.model,
         ...(unprompted ? { unprompted } : {}),
         ...(continues.length > 0 ? { continues } : {}),
         ...(taskReports.length > 0 ? { taskReports } : {}),
@@ -3234,7 +3239,7 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
       runtime.activeTurn.promptStarted = true;
     if (message.type === "assistant") {
       if (runtime.activeTurn && (message.parent_tool_use_id !== null || !message.uuid))
-        recordClaudeRequest(runtime.activeTurn, message.message);
+        recordClaudeRequest(runtime.activeTurn, message.message, Boolean(message.parent_tool_use_id));
       const cacheTtl = message.parent_tool_use_id ? null : claudeCacheWriteTtlMs(message.message);
       if (cacheTtl !== null) this.#cacheTtls.set(runtime.id, cacheTtl);
       if (!message.parent_tool_use_id && runtime.activeTurn && !runtime.compacting)
@@ -3391,6 +3396,21 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
       const apiMessageId = claudeReplyMessageId(message);
       if (apiMessageId) runtime.nextTurnId = claudeWakeTurnId(message.session_id, apiMessageId);
     }
+    if (message.type === "stream_event" && runtime.activeTurn && isRecord(message.event)) {
+      const turn = runtime.activeTurn;
+      const stream = message.parent_tool_use_id ?? "";
+      const event = message.event;
+      if (event.type === "message_start") {
+        const id = getString(event.message, "id");
+        if (id) turn.streams.set(stream, id);
+        else turn.streams.delete(stream);
+        recordClaudeRequest(turn, event.message, Boolean(stream));
+      } else if (event.type === "message_delta") {
+        const id = turn.streams.get(stream);
+        const request = id ? turn.requestUsage.get(id) : undefined;
+        if (request) request.usage = mergedRequestUsage(request.usage, event.usage);
+      }
+    }
     if (message.type === "stream_event" && message.parent_tool_use_id === null) {
       const event = message.event;
       if (!isRecord(event)) return;
@@ -3400,10 +3420,6 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
         runtime.streamMessage = { id: getString(event.message, "id"), thinkingBlocks: new Map<number, string>() };
         this.#startModelStep(runtime, "working");
       } else if (event.type === "message_delta") {
-        const request = runtime.streamMessage.id
-          ? runtime.activeTurn?.requestUsage.get(runtime.streamMessage.id)
-          : undefined;
-        if (request) request.usage = mergedRequestUsage(request.usage, event.usage);
         const stopReason = isRecord(delta) ? delta.stop_reason : null;
         if (runtime.activeTurn && isString(stopReason)) {
           runtime.activeTurn.continuesCutReply = stopReason === "max_tokens";
@@ -3608,23 +3624,7 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
       runtime.usageCounterId = randomUUID();
     if (message.subtype === "success" || (message.total_cost_usd ?? 0) > runtime.usageCost)
       runtime.usageCost = message.total_cost_usd ?? runtime.usageCost;
-    if (runtime.activeTurn && message.modelUsage) {
-      this.emit("notification", {
-        method: "openbot/usage",
-        params: {
-          threadId: runtime.id,
-          turnId: runtime.activeTurn.id,
-          counterId: runtime.usageCounterId,
-          modelRequests: runtime.activeTurn.requestUsage.size,
-          modelUsage: message.modelUsage,
-          ...(runtime.resumedUsage
-            ? { turnModelUsage: claudeTurnModelUsage(runtime.activeTurn.requestUsage.values()) }
-            : {}),
-        },
-      });
-      runtime.resumedUsage = false;
-    }
-    runtime.activeTurn?.requestUsage.clear();
+    this.#reportUsage(runtime, message);
     const result = message.subtype === "success" ? message : null;
     const fallback = result ? result.result : "";
     const apiError = result?.is_error === true;
@@ -3738,6 +3738,33 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
         this.#scope,
       );
   });
+
+  #reportUsage(runtime: ThreadRuntime, message?: ClaudeStreamMessage) {
+    const turn = runtime.activeTurn;
+    if (!turn || (!message && !turn.requestUsage.size)) return;
+    const models = getRecord(message, "modelUsage") ?? {};
+    const hasTotals = Object.keys(models).length > 0;
+    const final = getRecord(message, "usage");
+    const turnModelUsage = claudeTurnModelUsage(turn.requestUsage.values(), final, models, runtime.config.model);
+    if (hasTotals || Object.keys(turnModelUsage).length) {
+      this.emit("notification", {
+        method: "openbot/usage",
+        params: {
+          threadId: runtime.id,
+          turnId: turn.id,
+          counterId: runtime.usageCounterId,
+          modelRequests: turn.requestUsage.size,
+          modelUsage: models,
+          turnModelUsage,
+          resumed: runtime.resumedUsage,
+          resultId: message?.uuid,
+        },
+      });
+      if (hasTotals) runtime.resumedUsage = false;
+    }
+    turn.requestUsage.clear();
+    turn.streams.clear();
+  }
 
   #emitContextUsage(
     runtime: ThreadRuntime,
@@ -4041,6 +4068,7 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
   ) {
     const turn = runtime.activeTurn;
     if (!turn) return;
+    this.#reportUsage(runtime);
     if (processEnds) turn.heldSteers.length = 0;
     else this.#releaseHeldSteers(runtime, false);
     if (runtime.compacting && status !== "completed") {
@@ -5318,26 +5346,30 @@ function liveContextCategories(
   ];
 }
 
-const CLAUDE_REQUEST_INPUT_FIELDS = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"] as const;
+interface ClaudeRequest {
+  model: string;
+  usage: unknown;
+  child: boolean;
+}
 
-function recordClaudeRequest(turn: ActiveTurn, reply: unknown): void {
+function recordClaudeRequest(turn: ActiveTurn, reply: unknown, child = false): void {
   const id = getString(reply, "id");
   const model = getString(reply, "model");
-  if (!id || !model || model === "<synthetic>" || !isRecord(reply)) return;
-  turn.requestUsage.set(id, { model, usage: mergedRequestUsage(reply.usage, turn.requestUsage.get(id)?.usage) });
+  if (!id || !isAgentModel(model) || !isRecord(reply)) return;
+  const prior = turn.requestUsage.get(id);
+  turn.requestUsage.set(id, { model, child, usage: mergedRequestUsage(prior?.usage, reply.usage) });
 }
 
 function mergedRequestUsage(usage: unknown, later: unknown): DynamicRecord | null {
-  if (!isDynamicRecord(usage)) return null;
-  if (!isDynamicRecord(later)) return usage;
-  const counts = CLAUDE_REQUEST_INPUT_FIELDS.filter((field) => isNumber(later[field]) && later[field] > 0).map(
-    (field) => [field, later[field]],
-  );
-  const output =
-    isNumber(later.output_tokens) && !(isNumber(usage.output_tokens) && usage.output_tokens >= later.output_tokens)
-      ? { output_tokens: later.output_tokens }
-      : {};
-  return { ...usage, ...Object.fromEntries(counts), ...output };
+  if (!isDynamicRecord(later)) return isDynamicRecord(usage) ? usage : null;
+  if (!isDynamicRecord(usage)) return later;
+  const result = { ...usage };
+  for (const [, field] of CLAUDE_TOKEN_FIELDS) {
+    const value = later[field];
+    const previous = usage[field];
+    if (isNumber(value) && (!isNumber(previous) || value > previous)) result[field] = value;
+  }
+  return result;
 }
 
 const CLAUDE_TOKEN_FIELDS = [
@@ -5349,10 +5381,17 @@ const CLAUDE_TOKEN_FIELDS = [
 type ClaudeTokenCounts = Record<(typeof CLAUDE_TOKEN_FIELDS)[number][0], number | null>;
 
 function claudeTurnModelUsage(
-  requests: Iterable<{ model: string; usage: unknown }>,
-): Record<string, ClaudeTokenCounts & { requests: ClaudeTokenCounts[] }> {
-  const models: Record<string, ClaudeTokenCounts & { requests: ClaudeTokenCounts[] }> = {};
-  for (const { model, usage } of requests) {
+  requests: Iterable<ClaudeRequest>,
+  final: DynamicRecord | null,
+  modelsReported: DynamicRecord,
+  configured: string | undefined,
+): Record<string, ClaudeTokenCounts & { requests: ClaudeTokenCounts[]; child: boolean }> {
+  const models: Record<string, ClaudeTokenCounts & { requests: ClaudeTokenCounts[]; child: boolean }> =
+    Object.create(null);
+  const main = new Set<string>();
+  const children = new Map<string, ClaudeTokenCounts[]>();
+  for (const { model, usage, child } of requests) {
+    if (!child) main.add(model);
     if (!isDynamicRecord(usage)) continue;
     const total = models[model] ?? {
       inputTokens: 0,
@@ -5360,7 +5399,9 @@ function claudeTurnModelUsage(
       cacheCreationInputTokens: 0,
       outputTokens: 0,
       requests: [],
+      child,
     };
+    total.child = total.child && child;
     models[model] = total;
     const request: ClaudeTokenCounts = {
       inputTokens: null,
@@ -5369,12 +5410,39 @@ function claudeTurnModelUsage(
       outputTokens: null,
     };
     for (const [key, field] of CLAUDE_TOKEN_FIELDS) {
-      const value = usage[field] ?? 0;
+      const value = usage[field] ?? (field.startsWith("cache_") ? 0 : null);
       const sum = total[key];
       request[key] = isNumber(value) ? value : null;
       total[key] = isNumber(value) && isNumber(sum) ? sum + value : null;
     }
     total.requests.push(request);
+    if (child) {
+      const list = children.get(model) ?? [];
+      list.push(request);
+      children.set(model, list);
+    }
+  }
+  if (final && main.size <= 1) {
+    const names = Object.keys(modelsReported);
+    const model = [...main][0] ?? (names.length === 1 ? names[0] : names.length === 0 ? configured : undefined);
+    if (isAgentModel(model)) {
+      const total = models[model] ?? {
+        inputTokens: null,
+        cacheReadInputTokens: null,
+        cacheCreationInputTokens: null,
+        outputTokens: null,
+        requests: [],
+        child: false,
+      };
+      total.child = false;
+      for (const [key, field] of CLAUDE_TOKEN_FIELDS) {
+        const value = final[field];
+        if (!isNumber(value) || value < 0) continue;
+        const childTokens = children.get(model)?.reduce((sum, entry) => sum + (entry[key] ?? 0), 0) ?? 0;
+        total[key] = Math.max(total[key] ?? 0, value + childTokens);
+      }
+      if (CLAUDE_TOKEN_FIELDS.some(([key]) => total[key] !== null)) models[model] = total;
+    }
   }
   return models;
 }

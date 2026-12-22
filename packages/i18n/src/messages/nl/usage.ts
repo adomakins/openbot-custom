@@ -32,6 +32,8 @@ export const messages = {
   "usage.knownTokens": "Bekende tokens zonder cache-reads",
   "usage.cacheHitRate.summary": "{rate} cache-hitrate",
   "usage.missingUsage": "Sommige beurten met {providers} hebben geen tokengegevens. Deze totalen tellen ze niet mee.",
+  "usage.partial":
+    "Gedeeltelijke gegevens: {missingUsage} beurten zonder gebruik, {incomplete} onvolledige records, {unpriced} records zonder kostenschatting.",
   "usage.provider.shareOfCost": "{share} van bekende kosten",
   "usage.provider.shareOfTokens": "{share} van bekende tokens",
   "usage.dailyCost": "Dagelijkse kosten",

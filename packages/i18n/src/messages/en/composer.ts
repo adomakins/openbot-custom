@@ -1,6 +1,26 @@
 import { defineMessages } from "../../message";
 
 export const messages = defineMessages("composer", {
+  "composer.desktopTab.title": "Use one Chrome tab",
+  "composer.desktopTab.setup":
+    "Use the Custom extension on this computer with tab sharing off. In an idle main chat, type your request and choose +, then Use one Chrome tab.",
+  "composer.desktopTab.pair":
+    "Select an HTTPS tab in Chrome. In Custom extension settings, turn off tab sharing and enter this code within two minutes. Check the tab and approve it there.",
+  "composer.desktopTab.wait": "Waiting for Chrome",
+  "composer.desktopTab.ready":
+    "Chrome approved one tab. Send this draft to let the agent read page text, scroll and expand details for this turn only. Page text goes to the model. Keep the extension settings open.",
+  "composer.desktopTab.active": "Chrome access for this request",
+  "composer.desktopTab.stop": "Revoke",
+  "composer.desktopTab.failed":
+    "No tab connected. Start again with a plain text draft in an idle main chat and the updated Custom extension.",
+  "composer.desktopTab.busy": "One request is pending or active.",
+  "composer.desktopTab.idle": "No pending request or access.",
+  "composer.desktopTab.code": "Enter the 12 digits from your desktop chat only.",
+  "composer.desktopTab.connect": "Check tab",
+  "composer.desktopTab.approve":
+    "Let {agent} read this tab’s text, scroll and expand details for one request? Text goes to the model.",
+  "composer.desktopTab.panel": "Send the draft in desktop chat. Keep this panel and tab open for site approvals.",
+  "composer.desktopTab.ended": "Access ended or unavailable. Use a new code and an HTTPS page.",
   "composer.queueEdit.body": "You are editing a queued message. Save or cancel the edit to let it run.",
   "composer.queueEdit.cancel": "Cancel edit",
   "composer.feedbackFix.body": "Correcting report #{number}. Send the request, or cancel to keep the report as it is.",

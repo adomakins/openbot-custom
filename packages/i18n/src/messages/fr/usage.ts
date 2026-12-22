@@ -33,6 +33,8 @@ export const messages = {
   "usage.cacheHitRate.summary": "{rate} de succès du cache",
   "usage.missingUsage":
     "Certains tours avec {providers} n’ont pas de données de jetons. Ces totaux ne les incluent pas.",
+  "usage.partial":
+    "Données partielles : tours sans utilisation : {missingUsage}, enregistrements incomplets : {incomplete}, enregistrements sans estimation de coût : {unpriced}.",
   "usage.provider.shareOfCost": "{share} du coût connu",
   "usage.provider.shareOfTokens": "{share} des jetons connus",
   "usage.dailyCost": "Coût quotidien",

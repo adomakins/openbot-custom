@@ -35,6 +35,8 @@ export const messages = {
   "usage.knownTokens": "Bilinen token'lar (önbellek okumaları hariç)",
   "usage.cacheHitRate.summary": "Önbellek isabet oranı {rate}",
   "usage.missingUsage": "{providers} ile yapılan bazı turların token verisi yok. Bu toplamlar onları içermez.",
+  "usage.partial":
+    "Kısmi veri: kullanım verisi olmayan {missingUsage} tur, {incomplete} eksik kayıt, maliyet tahmini olmayan {unpriced} kayıt.",
   "usage.provider.shareOfCost": "Bilinen maliyetin {share} kadarı",
   "usage.provider.shareOfTokens": "Bilinen tokenların {share} kadarı",
   "usage.dailyCost": "Gün başına maliyet",

@@ -13,6 +13,7 @@ import type {
   BillingStorageRequest,
 } from "./billing";
 import type { BillingDetails, BillingDetailsRequest } from "./billing-details";
+import type { DesktopTabInput, DesktopTabStatus } from "./browser-extension";
 import type { CreditMediaCatalog } from "./credit-media";
 import type {
   CreditActivity,
@@ -171,6 +172,7 @@ import type {
   ReadAgentTaskPageInput,
   RenameAgentTaskInput,
   RunQueuedMessageAsTaskInput,
+  SetTaskRuntimeInput,
   StartAgentTaskInput,
 } from "./ipc-agent-tasks";
 import type {
@@ -1205,6 +1207,7 @@ export const IPC_ENDPOINTS = {
     moved: event<AgentDockOffset>()("agent-dock:moved"),
   },
   computerUse: {
+    desktopTab: request<DesktopTabInput, DesktopTabStatus>()("computer-use:desktop-tab"),
     getState: request<undefined, ComputerUseState>()("computer-use:get-state"),
     setBrowserProfileAccess: request<boolean, ComputerUseState>()("computer-use:set-browser-profile-access"),
     hasScreenRecordingAccess: request<undefined, boolean>()("computer-use:has-screen-recording-access"),
@@ -2004,6 +2007,7 @@ export const IPC_ENDPOINTS = {
     stopTask: scopedRequest<AgentTaskInput, void>()("agent:tasks:stop"),
     closeTask: scopedRequest<AgentTaskInput, void>()("agent:tasks:close"),
     reopenTask: scopedRequest<AgentTaskInput, void>()("agent:tasks:reopen"),
+    setTaskRuntime: scopedRequest<SetTaskRuntimeInput, void>()("agent:tasks:runtime"),
     renameTask: scopedRequest<RenameAgentTaskInput, void>()("agent:tasks:rename"),
     deleteTask: scopedRequest<AgentTaskInput, void>()("agent:tasks:delete"),
     listTaskReads: scopedRequest<string, AgentTaskReadState[]>()("agent:tasks:reads"),

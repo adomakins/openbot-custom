@@ -1,7 +1,7 @@
 import { Archive, Button, ChevronDown, ContextMenu, MessageCirclePlus, Popover, Trash2 } from "@openbot/ui";
 import { createScrollFades } from "@openbot/ui/components/createScrollFades";
 import type { JSX } from "@solidjs/web";
-import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, untrack } from "solid-js";
 import { useText } from "../../text";
 import { ThreadStatusText, ThreadTabIcon } from "../conversation/threads/ThreadStatusMark";
 import { ThreadTitle } from "../conversation/threads/ThreadTitle";
@@ -93,9 +93,34 @@ function ThreadRow(props: {
   thread: ThreadItem;
   current: boolean;
   index: number;
+  activity: boolean;
+  onFocusChange: (id: string | undefined) => void;
   onOpen: () => void;
 }) {
-  const { format } = useText();
+  const { format, t } = useText();
+  const workers = createMemo(() =>
+    props.activity && props.thread.status.kind === "working"
+      ? (props.model.runningWorkers?.(props.agentId, props.thread.id) ?? 0)
+      : 0,
+  );
+  const hasReason = () => props.thread.status.kind === "waiting" || props.thread.status.kind === "awaiting";
+  const detail = createMemo(() => {
+    if (!props.activity) return "";
+    switch (props.thread.status.kind) {
+      case "working":
+        return workers() ? t("chat.subagents.running", { count: workers() }) : t("conversation.tasks.section.working");
+      case "queued":
+        return t("chat.marker.status.queued");
+      case "waiting":
+        return t("sidebar.waiting.title");
+      case "awaiting":
+        return t("conversation.tasks.section.waiting");
+      case "failed":
+        return t("conversation.threads.state.failed");
+      case "idle":
+        return "";
+    }
+  });
   return (
     <ThreadRowItem
       model={props.model}
@@ -108,14 +133,37 @@ function ThreadRow(props: {
         variant="ghost"
         class="sidebar-thread-row"
         aria-current={props.current ? "page" : undefined}
+        title={detail() ? `${props.thread.title} · ${detail()}` : undefined}
+        onFocus={() => props.onFocusChange(props.thread.id)}
         onClick={props.onOpen}
       >
         <span class="sidebar-thread-icon" aria-hidden="true">
           <ThreadTabIcon status={props.thread.status} unread={props.thread.unread} />
         </span>
         <ThreadTitle class="sidebar-thread-title" title={props.thread.title} naming={props.thread.naming} />
-        <ThreadStatusText status={props.thread.status} unread={props.thread.unread} />
-        <span class="sidebar-thread-time">{sidebarMessageTime(props.thread.updatedAt, format)}</span>
+        <Show
+          when={!detail() || hasReason()}
+          fallback={
+            <Show when={props.thread.unread}>
+              <span class="sr-only">{t("sidebar.state.unread", { count: props.thread.unread ?? 0 })}</span>
+            </Show>
+          }
+        >
+          <ThreadStatusText status={props.thread.status} unread={props.thread.unread} />
+        </Show>
+        <Show
+          when={detail()}
+          fallback={<span class="sidebar-thread-time">{sidebarMessageTime(props.thread.updatedAt, format)}</span>}
+        >
+          <span
+            class="sidebar-thread-status"
+            data-kind={props.thread.status.kind}
+            data-workers={workers() || undefined}
+            aria-hidden={hasReason() ? "true" : undefined}
+          >
+            {detail()}
+          </span>
+        </Show>
       </Button>
     </ThreadRowItem>
   );
@@ -127,6 +175,11 @@ function InlineThreads(props: {
   agentName: string;
   threads: readonly ThreadItem[];
   open: boolean;
+  activity: boolean;
+  automatic: boolean;
+  hasMore: boolean;
+  onFocusChange: (id: string | undefined) => void;
+  onExpand: () => void;
 }) {
   const { t } = useText();
   const [all, setAll] = createSignal(false);
@@ -134,11 +187,18 @@ function InlineThreads(props: {
   const earlier = () => props.threads.filter((thread) => !needsLook(thread));
   const shownEarlier = () =>
     all() ? earlier() : shownThreads(earlier(), props.model.openId(props.agentId), EARLIER_LIMIT);
-  const shown = () => [...active(), ...shownEarlier()];
+  const shown = createMemo(() => (props.automatic ? props.threads : [...active(), ...shownEarlier()]));
   return (
     <div class="sidebar-threads" data-open={props.open ? "" : undefined} inert={!props.open}>
       <div class="sidebar-threads-clip">
-        <ul class="sidebar-threads-list" aria-label={t("sidebar.threads.label", { name: props.agentName })}>
+        <ul
+          class="sidebar-threads-list"
+          aria-label={t("sidebar.threads.label", { name: props.agentName })}
+          onFocusOut={(event) => {
+            if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget))
+              props.onFocusChange(undefined);
+          }}
+        >
           <For each={shown()} keyed={(thread) => thread.id}>
             {(thread, index) => (
               <ThreadRow
@@ -147,25 +207,37 @@ function InlineThreads(props: {
                 thread={thread()}
                 current={props.model.openId(props.agentId) === thread().id}
                 index={index()}
+                activity={props.activity}
+                onFocusChange={props.onFocusChange}
                 onOpen={() => props.model.onOpen(props.agentId, thread().id)}
               />
             )}
           </For>
-          <Show when={earlier().length > EARLIER_LIMIT}>
+          <Show when={props.automatic ? props.hasMore : earlier().length > EARLIER_LIMIT}>
             <li class="sidebar-thread-item" style={{ "--sidebar-thread-index": shown().length }}>
               <Button
                 variant="ghost"
                 class="sidebar-thread-row sidebar-thread-more"
-                aria-expanded={all() ? "true" : "false"}
-                onClick={() => setAll(!all())}
+                aria-expanded={!props.automatic && all() ? "true" : "false"}
+                onFocus={() => {
+                  if (props.automatic) props.onFocusChange(shown().at(-1)?.id);
+                }}
+                onClick={() => {
+                  if (props.automatic) {
+                    setAll(true);
+                    props.onExpand();
+                  } else setAll(!all());
+                }}
               >
                 <span class="sidebar-thread-icon" aria-hidden="true">
                   <ChevronDown class="sidebar-thread-more-icon" />
                 </span>
                 <span class="sidebar-thread-title">
-                  {all()
-                    ? t("sidebar.threads.less")
-                    : t("sidebar.threads.more", { count: earlier().length - shownEarlier().length })}
+                  {props.automatic
+                    ? t("conversation.threads.all")
+                    : all()
+                      ? t("sidebar.threads.less")
+                      : t("sidebar.threads.more", { count: earlier().length - shownEarlier().length })}
                 </span>
               </Button>
             </li>
@@ -289,10 +361,45 @@ export function SidebarAgentThreads(threadProps: {
   menuOpen: boolean;
   onCardChange?: ((open: boolean) => void) | undefined;
 }) {
-  const { t } = useText();
-  const { agentThreadsOpen, toggleAgentThreads } = useSidebarScope();
+  const { t, format } = useText();
+  const { agentThreadsOpen, agentThreadsCollapsed, toggleAgentThreads, listFilter, userHiddenSince } =
+    useSidebarScope();
   const threads = createMemo(() => threadProps.model.threads(threadProps.agentId));
   const expanded = () => agentThreadsOpen(threadProps.agentId);
+  const [focused, setFocused] = createSignal<string>();
+  const activity = createMemo(
+    () =>
+      userHiddenSince(threadProps.agentId) === undefined &&
+      threadProps.model.showActive?.(threadProps.agentId) === true,
+  );
+  const active = createMemo(() => {
+    if (!activity()) return [];
+    const filter = listFilter();
+    return threads().filter((thread) => {
+      const kind = thread.status.kind;
+      if (kind === "idle") return false;
+      if (!filter.working && !filter.unread) return true;
+      return (
+        (filter.working && (kind === "working" || kind === "queued")) || (filter.unread && (thread.unread ?? 0) > 0)
+      );
+    });
+  });
+  const count = createMemo(() => active().filter((thread) => thread.status.kind !== "failed").length);
+  const preview = createMemo(() => {
+    if (!activity() || expanded() || agentThreadsCollapsed(threadProps.agentId)) return [];
+    const current = focused();
+    if (!current || active().some((item) => item.id === current)) return active();
+    const ids = new Set(active().map((item) => item.id));
+    return threads().filter((item) => item.id === current || ids.has(item.id));
+  });
+  const automatic = () => preview().length > 0;
+  const visible = () => expanded() || automatic();
+  const inline = () => (automatic() ? preview() : threads());
+  const label = () => {
+    const name = t("sidebar.threads.label", { name: threadProps.agentName });
+    return count() ? `${name}. ${t("sidebar.threads.active", { total: format.number(count()) })}` : name;
+  };
+  let toggle: HTMLButtonElement | undefined;
   const [card, setCard] = createSignal(false);
   let openTimer: ReturnType<typeof setTimeout> | undefined;
   let closeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -307,9 +414,9 @@ export function SidebarAgentThreads(threadProps: {
   const arm = () => {
     clear();
     threadProps.model.load(threadProps.agentId);
-    if (expanded()) return;
+    if (visible()) return;
     openTimer = setTimeout(() => {
-      if (!expanded() && !threadProps.menuOpen && threads().length > 0) setCard(true);
+      if (!visible() && !threadProps.menuOpen && threads().length > 0) setCard(true);
     }, CARD_OPEN_DELAY);
   };
   const leave = () => {
@@ -317,11 +424,27 @@ export function SidebarAgentThreads(threadProps: {
     closeTimer = setTimeout(() => setCard(false), CARD_CLOSE_DELAY);
   };
 
+  createEffect(
+    () => (activity() && !expanded() && !agentThreadsCollapsed(threadProps.agentId) ? threadProps.row : undefined),
+    (row) => {
+      if (!row || typeof IntersectionObserver === "undefined") return;
+      const observer = new IntersectionObserver((entries) => {
+        if (!row.isConnected || !activity() || !entries.some((entry) => entry.isIntersecting)) return;
+        observer.disconnect();
+        threadProps.model.load(threadProps.agentId);
+      });
+      observer.observe(row);
+      return () => observer.disconnect();
+    },
+  );
+  createEffect(visible, (open) => {
+    if (open) close();
+  });
   createEffect(expanded, (open) => {
-    if (open) threadProps.model.load(threadProps.agentId);
+    if (open) untrack(() => threadProps.model.load(threadProps.agentId));
   });
   createEffect(card, (open) => {
-    threadProps.onCardChange?.(open);
+    untrack(() => threadProps.onCardChange?.(open));
   });
   createEffect(
     () => threads().length === 0,
@@ -363,23 +486,38 @@ export function SidebarAgentThreads(threadProps: {
       <Button
         variant="ghost"
         class="sidebar-threads-toggle"
-        data-open={expanded() ? "" : undefined}
-        aria-expanded={expanded() ? "true" : "false"}
-        aria-label={t("sidebar.threads.label", { name: threadProps.agentName })}
-        title={expanded() ? t("sidebar.threads.hide") : t("sidebar.threads.show")}
+        ref={toggle}
+        data-open={visible() ? "" : undefined}
+        data-count={count() ? "" : undefined}
+        aria-expanded={visible() ? "true" : "false"}
+        aria-label={label()}
+        title={visible() ? t("sidebar.threads.hide") : t("sidebar.threads.show")}
         onClick={() => {
           close();
-          toggleAgentThreads(threadProps.agentId);
+          toggleAgentThreads(threadProps.agentId, visible());
         }}
       >
+        <Show when={count() > 0}>
+          <span class="sidebar-threads-count" aria-hidden="true">
+            {format.number(count())}
+          </span>
+        </Show>
         <ChevronDown class="sidebar-threads-toggle-icon" aria-hidden="true" />
       </Button>
       <InlineThreads
         model={threadProps.model}
         agentId={threadProps.agentId}
         agentName={threadProps.agentName}
-        threads={threads()}
-        open={expanded()}
+        threads={inline()}
+        open={visible()}
+        activity={activity()}
+        automatic={automatic()}
+        hasMore={preview().length < threads().length}
+        onFocusChange={setFocused}
+        onExpand={() => {
+          toggle?.focus({ preventScroll: true });
+          toggleAgentThreads(threadProps.agentId);
+        }}
       />
       <ThreadCard
         model={threadProps.model}

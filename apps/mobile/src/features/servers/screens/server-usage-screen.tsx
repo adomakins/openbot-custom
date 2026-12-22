@@ -1,4 +1,4 @@
-import type { AnalyticsAgent } from "@openbot/contracts/ipc";
+import { type AnalyticsAgent, WORKFLOWS_USAGE_ID } from "@openbot/contracts/ipc";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { router, useLocalSearchParams } from "expo-router";
 import { Typography } from "heroui-native";
@@ -48,6 +48,8 @@ export function ServerUsageScreen() {
     gcTime: 0,
   });
   function agentRow(row: AnalyticsAgent): UsageAgentRow {
+    if (row.agentId === WORKFLOWS_USAGE_ID) return { ...row, name: t("mobile.app.route.workflows") };
+    if (row.agentId === "openbot:profiles") return { ...row, name: t("mobile.agent.add.create") };
     const agent = serverAgents.find((item) => item.id === row.agentId);
     return agent
       ? {

@@ -69,6 +69,7 @@ import { useText } from "@openbot/ui/text";
 import { usesTouchLayout } from "@openbot/ui/utils";
 import { createEffect, createMemo, createSignal, createStore, For, Loading, lazy, Show, snapshot } from "solid-js";
 import { reportErrorBanner, reportNotification } from "../../error-reports";
+import { usePlatform } from "../../platform";
 import { deviceSendShortcut, sendShortcutAriaKey, sendShortcutHintKey } from "../../send-shortcut-preference";
 import { readableAgentError } from "../agents/agent-error-text";
 import { customProviderRestartMessage } from "../custom-providers/custom-provider-restart";
@@ -81,6 +82,7 @@ import { createComposerResize } from "./composer-resize";
 import { useConversationController } from "./conversation-controller-context";
 import { composerDraftKey } from "./conversation-keys";
 import { useConversationViewScope } from "./conversation-scope";
+import { createDesktopTabRequest } from "./DesktopTabRequest";
 import { suggestionForLatestTurn } from "./prompt-suggestions";
 import { conversationOwnerId, currentConversationTarget } from "./stores/composer-store";
 import { voiceStopNoticeText } from "./voice-status";
@@ -198,6 +200,56 @@ export function ConversationComposer() {
         : t("composer.placeholder.messageAgent");
   const [skillPickerRequest, setSkillPickerRequest] = createSignal(0);
   const pickSkill = () => (channel ? undefined : () => setSkillPickerRequest((current) => current + 1));
+  const platform = usePlatform();
+  const desktopOwner = () =>
+    !channel &&
+    props.browserEnabled &&
+    !sideThreadOpen() &&
+    !platform.secondaryWindow &&
+    !props.runtime &&
+    props.server?.kind === "local"
+      ? (props.agent?.threadId ?? undefined)
+      : undefined;
+  const tabRequest = createDesktopTabRequest(
+    () => {
+      const draft = currentDraft();
+      const threadId = desktopOwner();
+      if (
+        !threadId ||
+        !props.agent ||
+        props.activeTurnId ||
+        props.subagentTurnId ||
+        !agentReady() ||
+        editorLocked() ||
+        savePending() ||
+        threadVoiceBusy() ||
+        submitting() ||
+        !draft.text.trim() ||
+        draft.attachments.length ||
+        draft.replyToMessageId ||
+        editingDeliveryId() ||
+        composerAnswersPrompt() ||
+        attachmentBusy() ||
+        voicePhase() !== "idle" ||
+        providerUpdateRequired()
+      )
+        return null;
+      return { action: "prepare", agentId: props.agent.id, threadId, text: draft.text.trim() };
+    },
+    desktopOwner,
+    (sent) => {
+      if (
+        desktopOwner() === sent.threadId &&
+        props.agent?.id === sent.agentId &&
+        currentDraft().text.trim() === sent.text &&
+        !currentDraft().attachments.length &&
+        !currentDraft().replyToMessageId &&
+        !editingDeliveryId()
+      )
+        updateCurrentDraft({ text: "" });
+    },
+  );
+  const openDesktopTab = () => (desktopOwner() && !tabRequest.active() ? () => void tabRequest.open() : undefined);
   const teachTask = () => (channel || !canTeachBrowserTask() ? undefined : () => void openBrowserTeach());
   const askScreen = () => (channel ? undefined : screenAskForChat(props.server?.id, props.agent?.id));
   const askSideQuestion = () => {
@@ -751,6 +803,7 @@ export function ConversationComposer() {
             {(notice) => <ComposerNotice title={notice().title} body={notice().body} />}
           </ComposerStackCard>
           <ConversationBrowserTabNotice />
+          <tabRequest.Controls />
           <ComposerStackCard when={textOnlyCustomModel()}>
             {(shown) => (
               <ComposerNotice
@@ -1072,6 +1125,7 @@ export function ConversationComposer() {
               attachDisabled={attachmentBusy()}
               onAttach={openAttachmentPicker}
               onAskScreen={askScreen()}
+              onDesktopTab={openDesktopTab()}
               onPickSkill={pickSkill()}
               onTeach={teachTask()}
               onSideQuestion={askSideQuestion()}

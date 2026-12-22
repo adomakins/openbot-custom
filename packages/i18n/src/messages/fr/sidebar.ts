@@ -103,6 +103,10 @@ export const messages = {
   "sidebar.agentMenu.more": "Plus",
   "sidebar.agentMenu.publish": "Publier l’agent",
   "sidebar.agentMenu.copyId": "Copier l’ID",
+  "sidebar.threads.automatic": "Afficher automatiquement les fils actifs",
+  "sidebar.threads.description":
+    "Affiche le travail en cours et les fils en échec sous chaque agent dans la barre latérale.",
+  "sidebar.threads.active": "Fils actifs : {total}",
   "sidebar.threads.label": "Fils de {name}",
   "sidebar.threads.show": "Afficher les fils",
   "sidebar.threads.hide": "Masquer les fils",

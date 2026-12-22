@@ -32,6 +32,7 @@ export const messages = {
   "usage.knownTokens": "已知 Token（不含缓存读取）",
   "usage.cacheHitRate.summary": "缓存命中率 {rate}",
   "usage.missingUsage": "{providers} 的部分轮对话没有 token 数据，这些总计不包含它们。",
+  "usage.partial": "数据不完整：{missingUsage} 轮没有用量，{incomplete} 条记录不完整，{unpriced} 条记录没有费用估算。",
   "usage.provider.shareOfCost": "已知费用中占 {share}",
   "usage.provider.shareOfTokens": "占已知 Token 的 {share}",
   "usage.dailyCost": "每天的费用",

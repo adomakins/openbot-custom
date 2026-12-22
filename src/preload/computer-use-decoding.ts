@@ -1,3 +1,4 @@
+import { DESKTOP_TAB_STATES, type DesktopTabStatus } from "@openbot/contracts/browser-extension";
 import {
   COMPUTER_USE_STATUSES,
   type ComputerUseCoveredArea,
@@ -10,6 +11,21 @@ import {
   isAvatarColor,
 } from "@openbot/contracts/ipc";
 import { isDynamicRecord, isOneOf, isString } from "@openbot/contracts/runtime-values";
+
+export function decodeDesktopTab(value: unknown): DesktopTabStatus {
+  if (isDynamicRecord(value) && isOneOf(DESKTOP_TAB_STATES, value.state)) {
+    if (value.ticket === undefined && value.code === undefined) return { state: value.state };
+    if (
+      value.state === "pairing" &&
+      isString(value.ticket) &&
+      /^[a-f0-9-]{36}$/u.test(value.ticket) &&
+      isString(value.code) &&
+      /^[0-9]{12}$/u.test(value.code)
+    )
+      return { state: value.state, ticket: value.ticket, code: value.code };
+  }
+  throw new Error("Invalid desktop tab state.");
+}
 
 export function decodeScreenRecordingAccess(value: unknown): boolean {
   if (typeof value !== "boolean") throw new Error("Invalid Screen Recording permission.");

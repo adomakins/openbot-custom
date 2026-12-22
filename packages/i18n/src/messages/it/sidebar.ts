@@ -100,6 +100,10 @@ export const messages = {
   "sidebar.agentMenu.more": "Altre opzioni",
   "sidebar.agentMenu.publish": "Pubblica agente",
   "sidebar.agentMenu.copyId": "Copia l’ID",
+  "sidebar.threads.automatic": "Mostra automaticamente i thread attivi",
+  "sidebar.threads.description":
+    "Mostra il lavoro in corso e i thread non riusciti sotto ogni agente nella barra laterale.",
+  "sidebar.threads.active": "Thread attivi: {total}",
   "sidebar.threads.label": "Thread di {name}",
   "sidebar.threads.show": "Mostra thread",
   "sidebar.threads.hide": "Nascondi thread",

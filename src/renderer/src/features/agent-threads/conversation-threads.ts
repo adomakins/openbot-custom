@@ -22,6 +22,7 @@ type PromptEvent = Extract<AgentEvent, { type: "prompt" }>;
 
 export interface ConversationThreadsInput {
   canChat: boolean;
+  canManage?: boolean;
   agent: { id: string; updatedAt: string };
   tasks: AgentTasks;
   tabs: AgentThreadTabsState;
@@ -121,6 +122,14 @@ export function conversationThreads(input: ConversationThreadsInput): Conversati
   };
   return {
     readOnly,
+    draftRuntime: tabs.draftModel(agentId),
+    setRuntime:
+      input.canManage && tasks.supportsRuntime()
+        ? (task, runtime) => {
+            if (task) void tasks.setTaskRuntime({ agentId, taskId: task.id, runtime });
+            else tabs.setDraftModel(agentId, runtime);
+          }
+        : undefined,
     header: {
       ...lists,
       activeId,

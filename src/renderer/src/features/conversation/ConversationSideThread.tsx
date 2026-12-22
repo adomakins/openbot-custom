@@ -36,6 +36,7 @@ import { nearWalletApi, useNearPaymentApproval } from "./near-payment-approval";
 import { threadReadingPlaces } from "./reading-places";
 import { useThreadSettingLinkCard } from "./SettingLinkChatCard";
 import { createThreadQuestionCard } from "./ThreadQuestionCard";
+import { ThreadRuntimeControls } from "./ThreadRuntimeControls";
 import { createTurnSteps } from "./turn-steps";
 import { createTurnStreamHold } from "./turn-stream-hold";
 import { useTurnTrace } from "./turn-trace";
@@ -94,10 +95,12 @@ export function ConversationSideThread(props: { threadId: string; resizer: JSX.E
   const messages = createProjection<AgentMessage[]>(() => convertedMessages(), [], { key: "id" });
   const streamHeld = createTurnStreamHold(() => thread()?.task.activeTurnId);
   const showAcpNotes = useShowAcpNotes();
+  const threadProvider = () =>
+    thread()?.task.actualRuntime?.provider ?? thread()?.task.runtime?.provider ?? view.agent?.provider;
   const shownMessages = createMemo(() =>
     view.responseStyle === "natural"
-      ? naturalThreadRows(messages, view.agent?.provider, streamHeld, showAcpNotes())
-      : classicThreadRows(messages, view.agent?.provider),
+      ? naturalThreadRows(messages, threadProvider(), streamHeld, showAcpNotes())
+      : classicThreadRows(messages, threadProvider()),
   );
   const turnSteps = createTurnSteps({
     messages: () => messages,
@@ -255,6 +258,7 @@ export function ConversationSideThread(props: { threadId: string; resizer: JSX.E
       <Show when={shown()}>
         {(current) => (
           <AgentThreadView
+            runtimeControls={<ThreadRuntimeControls view={view} task={current().thread.task} side />}
             readOnly={view.threads?.readOnly}
             routineTasks={view.threads?.tasks}
             loadThreadMessage={view.threads?.loadThreadMessage}

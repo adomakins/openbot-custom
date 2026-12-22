@@ -91,7 +91,7 @@ export interface SidebarProps {
   onFolderUnpin?: ((item: SidebarPinnedItem) => void) | undefined;
   onReorderPinned: (items: SidebarPinnedItem[]) => void;
   onReorderPeople: (memberIds: string[]) => void;
-  onSelectAgent: (agentId: string) => void;
+  onSelectAgent: (agentId: string, threadList?: "expanded" | "collapsed") => void;
   onSelectPerson: (memberId: string) => void;
   onPreloadDirectConversation?: (() => void) | undefined;
   createSupported?: boolean | undefined;
@@ -134,6 +134,8 @@ export interface SidebarProps {
 }
 
 export interface SidebarAgentThreads {
+  showActive?: (agentId: string) => boolean;
+  runningWorkers?: (agentId: string, threadId: string) => number;
   threads: (agentId: string) => readonly ThreadItem[];
   openId: (agentId: string) => string | undefined;
   load: (agentId: string) => void;

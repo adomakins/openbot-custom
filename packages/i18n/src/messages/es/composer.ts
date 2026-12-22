@@ -2,6 +2,27 @@ import type { PartialTranslation } from "../../message";
 import type { messages as source } from "../en/composer";
 
 export const messages = {
+  "composer.desktopTab.title": "Usar una pestaña de Chrome",
+  "composer.desktopTab.setup":
+    "Desactiva el uso compartido de pestañas en la extensión Custom de este equipo. En un chat principal libre, escribe tu petición y elige + y Usar una pestaña de Chrome.",
+  "composer.desktopTab.pair":
+    "Selecciona una pestaña HTTPS en Chrome. En los ajustes de la extensión Custom, desactiva el uso compartido de pestañas e introduce este código en dos minutos. Comprueba la pestaña y apruébala allí.",
+  "composer.desktopTab.wait": "Esperando a Chrome",
+  "composer.desktopTab.ready":
+    "Se aprobó una pestaña. Envía este borrador para permitir que el agente lea texto, se desplace y despliegue detalles solo en este turno. El modelo recibe el texto. Mantén abiertos los ajustes de la extensión.",
+  "composer.desktopTab.active": "Acceso a Chrome para esta petición",
+  "composer.desktopTab.stop": "Revocar",
+  "composer.desktopTab.failed":
+    "Sin conexión. Vuelve a empezar con un borrador de texto en un chat principal libre y la extensión Custom actualizada.",
+  "composer.desktopTab.busy": "Hay una petición pendiente o activa.",
+  "composer.desktopTab.idle": "Sin peticiones ni acceso.",
+  "composer.desktopTab.code": "Introduce los 12 dígitos de tu chat de escritorio únicamente.",
+  "composer.desktopTab.connect": "Verificar pestaña",
+  "composer.desktopTab.approve":
+    "¿Permites que {agent} lea el texto, se desplace y despliegue detalles en esta pestaña para una petición? El modelo recibirá el texto.",
+  "composer.desktopTab.panel":
+    "Envía el borrador en el chat de escritorio. Mantén abiertos este panel y la pestaña para dar permisos.",
+  "composer.desktopTab.ended": "Acceso finalizado o no disponible. Usa un código nuevo y una página HTTPS.",
   "composer.queueEdit.body": "Estás editando un mensaje en cola. Guarda o cancela la edición para que se ejecute.",
   "composer.queueEdit.cancel": "Cancelar edición",
   "composer.feedbackFix.body":

@@ -7,8 +7,9 @@ import type { AgentThreadTabsState } from "./agent-thread-tabs";
 import { type ThreadWaits, taskWaitsFor } from "./conversation-threads";
 
 export interface SidebarAgentThreadsInput {
-  tasks: AgentTasks;
-  tabs: AgentThreadTabsState;
+  tasks: Pick<AgentTasks, "available" | "editable" | "snapshot" | "conversation" | "loadTasks" | "unreadCount">;
+  showActive?: (agentId: string) => boolean;
+  tabs: Pick<AgentThreadTabsState, "hidden" | "activeId" | "archive" | "remove">;
   activeAgentId: () => string;
   waits: () => ThreadWaits;
   openThread: (agentId: string, threadId: string) => void;
@@ -21,6 +22,27 @@ export function sidebarAgentThreads(input: SidebarAgentThreadsInput): SidebarAge
   const reading = new Set<string>();
   const editable = tasks.editable();
   return {
+    showActive: (agentId) => input.showActive?.(agentId) === true && !tasks.snapshot(agentId)?.readOnly,
+    runningWorkers: (agentId, threadId) => {
+      const task = tasks.snapshot(agentId)?.tasks.find((item) => item.id === threadId);
+      if (!task?.activeTurnId || task.state !== "running") return 0;
+      const conversation = tasks.conversation(threadId);
+      if (
+        conversation?.agentId !== agentId ||
+        conversation.threadId !== task.threadId ||
+        conversation.activeTurnId !== task.activeTurnId
+      )
+        return 0;
+      const running = new Set<string>();
+      for (const message of conversation.messages) {
+        if (message.turnId !== task.activeTurnId) continue;
+        for (const worker of message.subagents ?? []) {
+          if (worker.status === "running") running.add(worker.id);
+          else running.delete(worker.id);
+        }
+      }
+      return running.size;
+    },
     threads: (agentId) => {
       const list = tasks.snapshot(agentId)?.tasks ?? [];
       const hidden = tabs.hidden();

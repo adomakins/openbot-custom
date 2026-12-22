@@ -1479,7 +1479,14 @@ export class CodexAppServerClient extends EventEmitter<ClientEvents> {
           this.#forgetThreadCommands(message.params.threadId);
           this.#threadClosed(message.params.threadId);
         }
-        this.emit("notification", { method: message.method, params });
+        const requestedModel =
+          message.method === "turn/started" && isRecord(params) && isString(params.threadId)
+            ? this.#turnModels.get(params.threadId)
+            : undefined;
+        this.emit("notification", {
+          method: message.method,
+          params: requestedModel && isRecord(params) ? { ...params, requestedModel } : params,
+        });
         this.#warnSandboxFailure(message.method, message.params);
       }
       return;

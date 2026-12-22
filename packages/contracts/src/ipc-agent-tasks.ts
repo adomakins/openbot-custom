@@ -1,5 +1,6 @@
-import { type AgentProviderId, agentProviderDescriptor } from "./agent-providers";
+import { type AgentProviderId, agentProviderDescriptor, isAgentProvider } from "./agent-providers";
 import { INPUT_LIMITS } from "./input-limits";
+import { type AgentReasoningEffort, isAgentModel, isReasoningEffort } from "./ipc-agent-identity";
 import { integerInRange, isBoundedString, isIdentifier, isNullableBoundedString } from "./ipc-bounded-values";
 import {
   type ConversationReadState,
@@ -91,7 +92,29 @@ export function isActiveRoutineCard(value: unknown): value is ActiveRoutineCard 
   );
 }
 
+export interface ThreadRuntime {
+  provider: AgentProviderId;
+  model: string;
+  reasoningEffort: AgentReasoningEffort;
+}
+
+export function isThreadRuntime(value: unknown): value is ThreadRuntime {
+  return (
+    isDynamicRecord(value) &&
+    Object.keys(value).every((key) => ["provider", "model", "reasoningEffort"].includes(key)) &&
+    isAgentProvider(value.provider) &&
+    isAgentModel(value.model) &&
+    isReasoningEffort(value.reasoningEffort)
+  );
+}
+
+export interface SetTaskRuntimeInput extends AgentTaskInput {
+  runtime: ThreadRuntime | null;
+}
+
 export interface AgentTask {
+  runtime?: ThreadRuntime;
+  actualRuntime?: ThreadRuntime;
   id: string;
   agentId: string;
   threadId: string;
@@ -132,6 +155,7 @@ export interface AgentTasksSnapshot {
 }
 
 export interface StartAgentTaskInput {
+  runtime?: ThreadRuntime;
   agentId: string;
   text: string;
   attachmentDraftIds?: string[];
@@ -239,6 +263,8 @@ export function isAgentTask(value: unknown): value is AgentTask {
     isIdentifier(value.id) &&
     isIdentifier(value.agentId) &&
     isIdentifier(value.threadId) &&
+    (value.runtime === undefined || isThreadRuntime(value.runtime)) &&
+    (value.actualRuntime === undefined || isThreadRuntime(value.actualRuntime)) &&
     (value.origin === "user" || value.origin === "agent") &&
     isBoundedString(value.title, INPUT_LIMITS.agentTaskTitle) &&
     isOneOf(AGENT_TASK_STATES, value.state) &&

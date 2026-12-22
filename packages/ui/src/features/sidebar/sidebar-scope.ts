@@ -20,14 +20,11 @@ export function createSidebarScope(props: SidebarProps) {
   const { announce, announceError, reorderAnnouncement } = createSidebarAnnouncementStore();
   let dragActive = () => false;
   const [pointerInList, setPointerInList] = createSignal(false);
-  const [threadsOpenIds, setThreadsOpenIds] = createSignal<ReadonlySet<string>>(new Set());
-  const agentThreadsOpen = (agentId: string) => threadsOpenIds().has(agentId);
-  const toggleAgentThreads = (agentId: string) =>
-    setThreadsOpenIds((current) => {
-      const next = new Set(current);
-      if (!next.delete(agentId)) next.add(agentId);
-      return next;
-    });
+  const [threadChoices, setThreadChoices] = createSignal<ReadonlyMap<string, boolean>>(new Map());
+  const agentThreadsOpen = (agentId: string) => threadChoices().get(agentId) === true;
+  const agentThreadsCollapsed = (agentId: string) => threadChoices().get(agentId) === false;
+  const toggleAgentThreads = (agentId: string, visible = agentThreadsOpen(agentId)) =>
+    setThreadChoices((current) => new Map(current).set(agentId, !visible));
   const {
     assignedSectionId,
     chatIsFolderPinned,
@@ -242,6 +239,7 @@ export function createSidebarScope(props: SidebarProps) {
   }
 
   return {
+    agentThreadsCollapsed,
     agentThreadsOpen,
     assignChatSection,
     cancelSectionEditor,

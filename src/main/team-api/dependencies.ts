@@ -455,6 +455,7 @@ export type TeamApiAgentTasks = Pick<
   | "stopRoutineRun"
   | "closeTask"
   | "reopenTask"
+  | "setTaskRuntime"
   | "renameTask"
   | "deleteTask"
   | "listTaskReads"

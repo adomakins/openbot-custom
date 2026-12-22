@@ -2,6 +2,27 @@ import type { PartialTranslation } from "../../message";
 import type { messages as source } from "../en/composer";
 
 export const messages = {
+  "composer.desktopTab.title": "Un onglet Chrome",
+  "composer.desktopTab.setup":
+    "Sur cet ordinateur, désactivez le partage des onglets dans l’extension Custom. Dans le chat principal au repos, écrivez la demande et choisissez + puis Un onglet Chrome.",
+  "composer.desktopTab.pair":
+    "Sélectionnez un onglet HTTPS dans Chrome. Dans les réglages de l’extension Custom, désactivez le partage des onglets et saisissez ce code dans les deux minutes. Vérifiez et autorisez cet onglet.",
+  "composer.desktopTab.wait": "En attente de Chrome",
+  "composer.desktopTab.ready":
+    "Un onglet autorisé. Envoyez ce brouillon pour permettre à l’agent de lire le texte, de défiler et de développer des sections pour ce tour. Le modèle reçoit le texte. Gardez les réglages ouverts.",
+  "composer.desktopTab.active": "Accès à Chrome pour cette demande",
+  "composer.desktopTab.stop": "Révoquer",
+  "composer.desktopTab.failed":
+    "Aucun onglet connecté. Recommencez avec du texte seul dans le chat principal au repos et l’extension Custom à jour.",
+  "composer.desktopTab.busy": "Une demande en attente ou active.",
+  "composer.desktopTab.idle": "Aucune demande ni autorisation.",
+  "composer.desktopTab.code": "Saisissez uniquement les 12 chiffres du chat de bureau.",
+  "composer.desktopTab.connect": "Vérifier l’onglet",
+  "composer.desktopTab.approve":
+    "Autoriser {agent} à lire le texte, à défiler et à développer des sections dans cet onglet pour une demande ? Le modèle recevra le texte.",
+  "composer.desktopTab.panel":
+    "Envoyez le brouillon dans le chat de bureau. Gardez ce panneau et l’onglet ouverts pour les autorisations.",
+  "composer.desktopTab.ended": "Accès terminé ou indisponible. Utilisez un nouveau code et une page HTTPS.",
   "composer.queueEdit.body":
     "Vous modifiez un message en attente. Enregistrez ou annulez la modification pour permettre son exécution.",
   "composer.queueEdit.cancel": "Annuler",

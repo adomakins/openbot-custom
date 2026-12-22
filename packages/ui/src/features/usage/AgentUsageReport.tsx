@@ -68,6 +68,21 @@ function Amount(props: { value: number | null; cost?: boolean }) {
     </>
   );
 }
+function Coverage(props: { row: AnalyticsTotals }) {
+  const text = useText();
+  const partial = () => props.row.missingUsageTurns || props.row.incompleteRecords || props.row.unpricedRecords;
+  return (
+    <Show when={partial()}>
+      <p class="agent-usage-secondary">
+        {text.t("usage.partial", {
+          missingUsage: usageNumber(props.row.missingUsageTurns, text),
+          incomplete: usageNumber(props.row.incompleteRecords, text),
+          unpriced: usageNumber(props.row.unpricedRecords, text),
+        })}
+      </p>
+    </Show>
+  );
+}
 function BreakdownColumns(props: { label: string }) {
   const { t } = useText();
   return (
@@ -77,6 +92,10 @@ function BreakdownColumns(props: { label: string }) {
       <th scope="col">{t("usage.column.share")}</th>
       <th scope="col">{t("usage.column.tokens")}</th>
       <th scope="col">{t("usage.column.cacheHitRate")}</th>
+      <th scope="col">{t("usage.totals.uncachedInput")}</th>
+      <th scope="col">{t("usage.totals.cachedInput")}</th>
+      <th scope="col">{t("usage.totals.cacheCreation")}</th>
+      <th scope="col">{t("usage.totals.output")}</th>
     </tr>
   );
 }
@@ -92,6 +111,10 @@ function BreakdownCells(props: { row: AnalyticsTotals; cost: boolean; share: (am
         <Amount value={analyticsTokens(props.row)} />
       </td>
       <td>{usageRate(analyticsCacheHitRate(props.row), text)}</td>
+      <td>{usageNumber(props.row.uncachedInput, text)}</td>
+      <td>{usageNumber(props.row.cachedInput, text)}</td>
+      <td>{usageNumber(props.row.cacheCreation, text)}</td>
+      <td>{usageNumber(props.row.output, text)}</td>
     </>
   );
 }
@@ -235,6 +258,7 @@ export function AgentUsageReport(props: {
         </div>
         <section aria-label={t("usage.totals.title")}>
           <h3>{t("usage.totals.title")}</h3>
+          <Coverage row={totals()} />
           <dl class="agent-usage-totals">
             <div>
               <dt>{t("usage.totals.tokens")}</dt>
@@ -297,6 +321,7 @@ export function AgentUsageReport(props: {
                                 <span class="sr-only">{usageProviderName(model.provider)}</span>
                               </span>
                             </span>
+                            <Coverage row={model} />
                           </th>
                           <BreakdownCells row={model} cost={cost()} share={share} />
                         </tr>
@@ -322,6 +347,7 @@ export function AgentUsageReport(props: {
                               <UsageProviderMark provider={props.agentLabel(agent.agentId).provider} />
                               <span>{props.agentLabel(agent.agentId).name}</span>
                             </span>
+                            <Coverage row={agent} />
                           </th>
                           <BreakdownCells row={agent} cost={cost()} share={share} />
                         </tr>

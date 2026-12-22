@@ -5,6 +5,7 @@ import {
   AGENT_WELCOME_ITEM_TYPE,
   type AgentModelOption,
   type AgentSummary,
+  agentProviderDescriptor,
   CHANNEL_RESUME_ITEM_TYPE,
   type ConversationMessage,
 } from "@openbot/contracts/ipc";
@@ -136,6 +137,7 @@ export interface DrainHooks {
   tagReferences(agentId: string, threadId: string | null): TagReferenceSource;
   hasMeetingTranscript(threadId: string): boolean;
   liveVoiceRelayed(deliveryId: string): LiveVoiceRelayed | null;
+  desktopTab?(deliveryId: string): boolean;
   fromChrome(deliveryId: string): boolean;
   sendsVoiceAudio(provider: string): boolean;
   sharedComputers(memberId: string | undefined): readonly ClientComputerInfo[];
@@ -171,6 +173,7 @@ export interface DrainHooks {
 }
 
 export interface TaskLanes {
+  runtimeAgent(agent: AgentSummary, taskId: string | null): AgentSummary;
   threadId(taskId: string): string | null;
   openTaskIds(agentId: string): readonly string[];
   limit(agentId: string): number;
@@ -460,9 +463,13 @@ export class DrainScheduler {
     if (this.#settingsHolds.has(agentId)) return "session-settings";
     if (this.#laneTurnActive(lane)) return "active-turn";
     if (this.#providerTurnHolds.has(laneKey(lane))) return "provider-turn";
+    const agent = this.#laneAgent(lane);
     if (
-      this.#tasks.oneTurnAtATime(agentId) &&
-      this.#lanesOf(agentId).some((other) => other.taskId !== taskId && this.#laneRunning(other))
+      agent &&
+      !agentProviderDescriptor(agent.provider).concurrentTurns &&
+      this.#lanesOf(agentId).some(
+        (other) => other.taskId !== taskId && this.#laneRunning(other) && this.#laneProvider(other) === agent.provider,
+      )
     )
       return "one-turn";
     const channelId = laneChannelId(taskId);
@@ -474,7 +481,6 @@ export class DrainScheduler {
       const extraChannelTurns = Math.max(0, this.#runningChannelTurns(agentId, null) - 1);
       if (this.#runningTasks(agentId, ownTaskId) + extraChannelTurns >= this.#tasks.limit(agentId)) return "task-limit";
     }
-    const agent = this.#store.get(agentId);
     if (
       agent &&
       !this.#providers.agentClientCurrent(agent) &&
@@ -502,8 +508,11 @@ export class DrainScheduler {
     if (!this.#duplication.mayDrain(agentId)) return "duplication";
     if (this.#compactionHolds(lane)) return "compaction";
     if (!this.#routines.mayDrain(agentId)) return "routine";
-    if (!this.#usageLimits.mayDrain(agentId) && !this.#usageLimits.mayTry(agentId)) return "usage-limit";
-    if (this.#usageLimits.passesOver(agentId) && this.#hooks.mayFailOver(agentId)) return "usage-limit";
+    const parent = this.#store.get(agentId);
+    if (parent?.provider === agent?.provider && parent?.model === agent?.model) {
+      if (!this.#usageLimits.mayDrain(agentId) && !this.#usageLimits.mayTry(agentId)) return "usage-limit";
+      if (this.#usageLimits.passesOver(agentId) && this.#hooks.mayFailOver(agentId)) return "usage-limit";
+    }
     if (this.#hooks.pendingRuntimeWaits(agentId)) return "pending-runtime";
     if (taskId === null && this.#nextRunsOnMainThread(agentId) && this.#hooks.waitsForStoppedTurn(agentId))
       return "stopped-turn";
@@ -536,8 +545,13 @@ export class DrainScheduler {
     });
   }
 
-  #laneProvider(lane: Lane): AgentProvider | null {
+  #laneAgent(lane: Lane) {
     const agent = this.#store.get(lane.agentId);
+    return agent && this.#tasks.runtimeAgent(agent, laneTaskId(lane));
+  }
+
+  #laneProvider(lane: Lane): AgentProvider | null {
+    const agent = this.#laneAgent(lane);
     return agent ? providerForAgent(agent) : null;
   }
 
@@ -571,19 +585,19 @@ export class DrainScheduler {
     const lane = { agentId, taskId };
     if (!this.#mailbox.nextQueued(agentId, taskId)) return null;
     const heldByMachine = !this.#memory.mayDrain(agentId) || this.#slotWaiters.has(laneKey(lane));
-    return this.#heldBy(lane) ?? this.#providerHold(agentId) ?? (heldByMachine ? "machine" : null);
+    return this.#heldBy(lane) ?? this.#providerHold(lane) ?? (heldByMachine ? "machine" : null);
   }
 
-  #providerHold(agentId: string): "providers-not-ready" | "provider-cli-replaced" | "endpoint-reload" | null {
+  #providerHold(lane: Lane): "providers-not-ready" | "provider-cli-replaced" | "endpoint-reload" | null {
     if (!this.#providers.isReady()) return "providers-not-ready";
-    if (this.#deliveryProviders(agentId).some((provider) => this.#providers.isReplacingCli(provider)))
+    if (this.#deliveryProviders(lane).some((provider) => this.#providers.isReplacingCli(provider)))
       return "provider-cli-replaced";
-    if (this.awaitsEndpointReload(agentId)) return "endpoint-reload";
+    if (this.awaitsEndpointReload(lane.agentId, laneTaskId(lane))) return "endpoint-reload";
     return null;
   }
 
-  awaitsEndpointReload(agentId: string): boolean {
-    const agent = this.#store.get(agentId);
+  awaitsEndpointReload(agentId: string, taskId: string | null = null): boolean {
+    const agent = this.#laneAgent({ agentId, taskId });
     if (!agent) return false;
     const provider = providerForAgent(agent);
     if (!this.#providers.reloadPending(provider)) return false;
@@ -784,7 +798,7 @@ export class DrainScheduler {
     return (
       !this.#hooks.isStopping() &&
       !this.#drainingLanes.has(laneKey(lane)) &&
-      this.#providerHold(lane.agentId) === null &&
+      this.#providerHold(lane) === null &&
       this.#heldBy(lane) === null
     );
   }
@@ -800,7 +814,7 @@ export class DrainScheduler {
     const hold =
       (this.#drainingLanes.has(key) && "drain-running") ||
       this.#heldBy(lane) ||
-      this.#providerHold(agentId) ||
+      this.#providerHold(lane) ||
       (this.#heldByMachine(lane) && "machine");
     if (hold) {
       this.#reportHold(lane, hold);
@@ -861,7 +875,9 @@ export class DrainScheduler {
           return;
         }
       }
-      this.#usageLimits.tryStarted(agentId);
+      const owner = this.#store.get(agentId);
+      const target = this.#laneAgent(lane);
+      if (owner?.provider === target?.provider && owner?.model === target?.model) this.#usageLimits.tryStarted(agentId);
       yield* this.startDelivery(context, planNote ?? undefined);
     }).pipe(
       Effect.ensuring(
@@ -933,7 +949,9 @@ export class DrainScheduler {
       planNote !== undefined || delivery.sender.kind === "user" ? [context, ...laterMessages] : [context, ...replies];
     let confirmedTurnId: string | null = null;
     let transientRoutineId: string | null = null;
-    const claimed = this.#deliveryProviders(delivery.recipientAgentId);
+    const claimed = this.#deliveryProviders({ agentId: delivery.recipientAgentId, taskId });
+    let overridden = false;
+    let runtimeAgent: AgentSummary | undefined;
     for (const provider of claimed) this.#startingDeliveries.set(provider, this.#starting(provider) + 1);
     let releaseRuntimeRefresh: () => void = () => {};
     const releaseReservation = this.#memory.reserveTurn();
@@ -966,7 +984,10 @@ export class DrainScheduler {
         batch = batch.filter((item) => !failedCompanions.has(item.delivery.id));
         this.#mailboxSync.emitQueue(delivery.recipientAgentId);
       }
-      const agent = yield* this.#store.getOrCreate(delivery.recipientAgentId).pipe(toDeliveryStartFailed);
+      const parent = yield* this.#store.getOrCreate(delivery.recipientAgentId).pipe(toDeliveryStartFailed);
+      const agent = this.#tasks.runtimeAgent(parent, taskId);
+      runtimeAgent = agent;
+      overridden = parent !== agent;
       yield* checkAgentFolders(agent);
       requestedModel = agent.model;
       requestedRun = runAccountOf(agent);
@@ -975,7 +996,7 @@ export class DrainScheduler {
           throw new Error(REMOVED_ENDPOINT_MESSAGE);
       };
       yield* drainStep(requireServedModel(null));
-      yield* this.#threads.applyPendingRuntimeRefresh(agent, new Set(batch.map((item) => item.delivery.id)));
+      yield* this.#threads.applyPendingRuntimeRefresh(parent, new Set(batch.map((item) => item.delivery.id)));
       releaseRuntimeRefresh = this.#threads.holdRuntimeRefresh(agent.id, laneId !== null && laneId !== MESSAGING_LANE);
       const providerRunning = this.#providers.agentClientRunning(agent);
       const providerStartedAt = Date.now();
@@ -1145,6 +1166,7 @@ export class DrainScheduler {
               shownReports: index === 0 ? shownReports : [],
               tags,
               liveVoice: this.#hooks.liveVoiceRelayed(item.delivery.id),
+              desktopTab: this.#hooks.desktopTab?.(item.delivery.id) === true,
               fromChrome: this.#hooks.fromChrome(item.delivery.id),
               sendsVoiceAudio: this.#hooks.sendsVoiceAudio(providerForAgent(agent)),
               sharedComputers: this.#hooks.sharedComputers(this.#mailbox.senderMember(item.delivery.messageId)?.id),
@@ -1322,7 +1344,7 @@ export class DrainScheduler {
             threadId: providerThreadId,
             model: agent.model,
             effort: agent.reasoningEffort,
-            sessionSettings: sessionSettingsOverrides(this.#store.get(agent.id) ?? agent),
+            sessionSettings: sessionSettingsOverrides(overridden ? agent : (this.#store.get(agent.id) ?? agent)),
             clientUserMessageId: delivery.id,
             ...((context.resumeAfterUsageLimit || planNote !== undefined) && client.provider !== "codex"
               ? { clientTurnId: randomUUID() }
@@ -1466,7 +1488,7 @@ export class DrainScheduler {
             if (ref) this.#hooks.reminderFailed(ref);
             return;
           }
-          const recipient = this.#store.get(delivery.recipientAgentId);
+          const recipient = runtimeAgent ?? this.#store.get(delivery.recipientAgentId);
           const providerStopped = error instanceof ProviderStoppedError;
           const settingsConflict = error instanceof ProviderSettingsConflictError;
           const resumeTimedOut =
@@ -1506,8 +1528,9 @@ export class DrainScheduler {
             (modelNotOffered || modelLimited) &&
             !channelDelivery &&
             !messagingDelivery &&
+            !overridden &&
             this.#hooks.mayFailOver(delivery.recipientAgentId);
-          if (modelNotOffered)
+          if (modelNotOffered && !overridden)
             this.#usageLimits.notOffered(delivery.recipientAgentId, requestedModel, error.message, requestedRun);
           if (failsOver) {
             if (modelLimited) {
@@ -1605,6 +1628,7 @@ export class DrainScheduler {
             (error instanceof TimeoutError || sessionOpenTimedOut) &&
             !channelDelivery &&
             !messagingDelivery &&
+            !overridden &&
             this.#hooks.mayFailOver(delivery.recipientAgentId)
           ) {
             const timeout = error instanceof Error ? error.message : String(error);
@@ -1645,7 +1669,7 @@ export class DrainScheduler {
               ? sourceText(stoppedKey, { provider: providerLabel(providerForAgent(recipient)) })
               : null;
           const reason = threadInUse ? sourceText("error.provider.codexThreadInUse") : (stoppedReason ?? detail);
-          if (!messagingDelivery && isPlanLimitDiagnostic(reason)) {
+          if (!overridden && !messagingDelivery && isPlanLimitDiagnostic(reason)) {
             if (!channelDelivery) {
               for (const item of batch)
                 yield* this.#mailbox.restoreQueued(item.delivery.id).pipe(toDeliveryStartFailed);
@@ -2002,15 +2026,14 @@ export class DrainScheduler {
     return !(this.#channels?.store.assignmentForDelivery(delivery.id) || this.#messaging?.ownsDelivery(delivery.id));
   }
 
-  #deliveryProviders(agentId: string): AgentProvider[] {
-    const agent = this.#store.get(agentId);
+  #deliveryProviders(lane: Lane): AgentProvider[] {
+    const agent = this.#laneAgent(lane);
     return agent ? [providerForAgent(agent)] : [...AGENT_PROVIDERS];
   }
 
   #serviceTier(agent: AgentSummary, provider: ServiceTierProvider): { serviceTier?: string | null } {
-    const current = this.#store.get(agent.id) ?? agent;
-    return serviceTier(current, provider, [
-      ...this.#providers.accountModels(provider, current.providerAccountId),
+    return serviceTier(agent, provider, [
+      ...this.#providers.accountModels(provider, agent.providerAccountId),
       ...this.#providers.listModels(),
     ]);
   }

@@ -122,6 +122,15 @@ export class BootRecovery {
     this.#hooks = options.hooks;
   }
 
+  #sessionOwner(agent: AgentSummary, threadId: string | undefined | null): AgentSummary {
+    if (!threadId || threadId === agent.threadId) return agent;
+    const session = this.#store.database.listProviderSessions(threadId).find((entry) => entry.state === "active");
+    if (!session || session.provider === agent.provider) return agent;
+    const owner = { ...agent, provider: session.provider, model: session.model };
+    delete owner.providerAccountId;
+    return owner;
+  }
+
   private threads() {
     const agents = this.#store.list();
     return [
@@ -137,7 +146,7 @@ export class BootRecovery {
         const agent = agents.find((item) => item.id === context.id);
         if (!agent || agent.threadId === context.threadId) return [];
         this.#conversation.registerTaskThread(agent.id, context.threadId);
-        return [{ ...agent, threadId: context.threadId }];
+        return [{ ...this.#sessionOwner(agent, context.threadId), threadId: context.threadId }];
       }),
     ];
   }
@@ -150,15 +159,25 @@ export class BootRecovery {
     const agents = this.#store.list();
     for (const { delivery } of this.#mailbox.unresolvedDeliveries()) {
       const agent = agents.find((candidate) => candidate.id === delivery.recipientAgentId);
-      if (agent && providerForAgent(agent) === provider && !runsOnOwnProcess(agent.id)) {
+      if (
+        agent &&
+        providerForAgent(this.#sessionOwner(agent, this.#hooks.deliveryThreadId?.(delivery.id))) === provider &&
+        !runsOnOwnProcess(agent.id)
+      ) {
         this.#orphanForProviderExit(delivery.id, lowMemoryStop);
       }
     }
   }
 
-  orphanDeliveriesOfAgent(agentId: string, lowMemoryStop: string | null = null): void {
+  orphanDeliveriesOfAgent(agentId: string, provider: AgentProvider, lowMemoryStop: string | null = null): void {
+    const agent = this.#store.get(agentId);
+    if (!agent) return;
     for (const { delivery } of this.#mailbox.unresolvedDeliveries()) {
-      if (delivery.recipientAgentId === agentId) this.#orphanForProviderExit(delivery.id, lowMemoryStop);
+      if (
+        delivery.recipientAgentId === agentId &&
+        this.#sessionOwner(agent, this.#hooks.deliveryThreadId?.(delivery.id)).provider === provider
+      )
+        this.#orphanForProviderExit(delivery.id, lowMemoryStop);
     }
   }
 
@@ -307,9 +326,10 @@ export class BootRecovery {
     };
     const recovered = yield* Effect.gen({ self: this }, function* () {
       const { agent, client, session, threadId } = yield* recoveryStep(() => {
-        const agent = this.#store.list().find((candidate) => candidate.id === delivery.recipientAgentId);
+        const parent = this.#store.get(delivery.recipientAgentId);
+        const threadId = this.#hooks.deliveryThreadId?.(delivery.id) ?? parent?.threadId;
+        const agent = parent ? this.#sessionOwner(parent, threadId) : undefined;
         const client = agent ? this.#providers.clientForAgent(agent) : null;
-        const threadId = this.#hooks.deliveryThreadId?.(delivery.id) ?? agent?.threadId;
         const session = agent && threadId ? this.#store.database.activeProviderSession(threadId, agent.provider) : null;
         return { agent, client, session, threadId };
       });

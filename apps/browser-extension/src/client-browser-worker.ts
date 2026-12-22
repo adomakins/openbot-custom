@@ -27,6 +27,7 @@ import {
   BROWSER_PRESENCE_MESSAGE,
   BROWSER_RUN_MESSAGE,
   type BrowserAsk,
+  DESKTOP_GUARD_MESSAGE,
   decodeAnswer,
   decodeAsks,
   decodeRunRequest,
@@ -59,9 +60,13 @@ const DOWNLOAD_LINK_START_MS = 3_000;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+type GuardEvent = Pick<ClientBrowserCommandEvent, "id" | "agentName"> & {
+  command: Pick<ClientBrowserCommandEvent["command"], "kind">;
+};
+type GuardLabels = Pick<AskLabels, "title" | "body">;
 interface DownloadGuard {
-  event: ClientBrowserCommandEvent;
-  labels: AskLabels;
+  event: GuardEvent;
+  labels: GuardLabels;
   until: number;
   allowed: number;
   outcomes: Promise<string>[] | null;
@@ -176,7 +181,7 @@ export function startClientBrowser(options: Options): ClientBrowserWorker {
   let downloadDecisions = 0;
   let downloadListenerTimer: ReturnType<typeof setTimeout> | undefined;
 
-  function guardSite(site: string, event: ClientBrowserCommandEvent, labels: AskLabels): DownloadGuard {
+  function guardSite(site: string, event: GuardEvent, labels: GuardLabels): DownloadGuard {
     const guard = downloadGuards.get(site) ?? { event, labels, until: 0, allowed: 0, outcomes: null };
     guard.event = event;
     guard.labels = labels;
@@ -201,6 +206,8 @@ export function startClientBrowser(options: Options): ClientBrowserWorker {
     if (downloadDecisions > 0) return;
     const openUntil = Math.max(0, ...[...downloadGuards.values()].map((guard) => guard.until));
     const now = Date.now();
+    for (const [origin, guard] of downloadGuards)
+      if (guard.until <= now && guard.outcomes === null) downloadGuards.delete(origin);
     if (openUntil > now) {
       stopListeningForDownloadsAfter(openUntil - now);
       return;
@@ -241,7 +248,7 @@ export function startClientBrowser(options: Options): ClientBrowserWorker {
     }, CHANGE_DELAY_MS);
   }
 
-  async function notify(ask: BrowserAsk, labels: AskLabels): Promise<void> {
+  async function notify(ask: BrowserAsk, labels: GuardLabels): Promise<void> {
     const notificationId = `${ASK_NOTIFICATION}${ask.id}`;
     await chrome.notifications
       .create(notificationId, {
@@ -266,7 +273,7 @@ export function startClientBrowser(options: Options): ClientBrowserWorker {
     return focused.focused && focused.id !== undefined && windows.includes(focused.id);
   }
 
-  function ask(entry: BrowserAsk, labels: AskLabels, waitMs: number): Promise<AskChoice | "timeout"> {
+  function ask(entry: BrowserAsk, labels: GuardLabels, waitMs: number): Promise<AskChoice | "timeout"> {
     return new Promise((resolve) => {
       const keepAlive = setInterval(
         () => void chrome.storage.local.get(ASKS_KEY).catch(() => undefined),
@@ -295,8 +302,8 @@ export function startClientBrowser(options: Options): ClientBrowserWorker {
   }
 
   async function allow(
-    event: ClientBrowserCommandEvent,
-    labels: AskLabels,
+    event: GuardEvent,
+    labels: GuardLabels,
     kind: AskKind,
     url: string,
     detail: string,
@@ -417,6 +424,27 @@ export function startClientBrowser(options: Options): ClientBrowserWorker {
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (!isDynamicRecord(message) || !fromExtensionPage(sender)) return undefined;
+    if (message.kind === DESKTOP_GUARD_MESSAGE) {
+      const { site, agentName, title, body, action } = message;
+      if (
+        typeof site !== "string" ||
+        !site.startsWith("https://") ||
+        siteOf(site) !== site ||
+        typeof agentName !== "string" ||
+        typeof title !== "string" ||
+        typeof body !== "string" ||
+        (action !== "snapshot" && action !== "scroll" && action !== "click")
+      )
+        return undefined;
+      const guard = guardSite(
+        site,
+        { id: crypto.randomUUID(), agentName: agentName.slice(0, 120), command: { kind: action } },
+        { title: title.slice(0, 200), body: body.slice(0, 300) },
+      );
+      guard.allowed = 0;
+      sendResponse({ guarded: true });
+      return undefined;
+    }
     if (message.kind === BROWSER_RUN_MESSAGE) {
       const request = decodeRunRequest(message);
       if (!request) return undefined;

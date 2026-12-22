@@ -179,6 +179,7 @@ export function AgentUsagePanel(props: AgentUsagePanelProps) {
     };
   });
   const agentLabel = (id: string): UsageAgentLabel => {
+    if (id === "openbot:profiles") return { name: t("agent.setup.create"), provider: "" };
     if (id === WORKFLOWS_USAGE_ID) return { name: t("usage.panel.workflows"), provider: "" };
     const agent = state.agents.find((candidate) => candidate.id === id);
     return {
